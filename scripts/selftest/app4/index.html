@@ -1,0 +1,31 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      body { margin: 0; font-family: sans-serif; }
+      .v-overlay--active { position: fixed; inset: 0; }
+      .tools { position: sticky; top: 0; background: #fff; z-index: 1; }
+      .icon { display: inline-block; width: 20px; height: 20px; background: #99f; margin: 2px; }
+      .v-table__wrapper { overflow-x: auto; }
+      .wide-row { white-space: nowrap; }
+      .wide-row span { display: inline-block; width: 90px; }
+      .pane-list { scrollbar-width: auto; overflow-y: auto; height: 140px; border: 1px solid #ccc; }
+      .pane-list div { height: calc(20px + 2vw); }
+      .pane-list .head { position: sticky; top: 0; background: #fff; }
+      .v-slide-group__next { display: inline-block; padding: 0 8px; }
+      .step { display: inline-block; padding: 0 14px; }
+      .wide-only { display: none; }
+      @media (min-width: 600px) { .wide-only { display: inline-block; } .narrow-only { display: none; } }
+      .find-layer, .del-layer { z-index: 5; background: rgba(0, 0, 0, 0.3); }
+      .sugg { position: fixed; left: 8px; top: 40px; z-index: 6; background: #fff; border: 1px solid #888; }
+      .sugg div { padding: 4px 8px; }
+      .sec { height: calc(120px + 20vw); border-bottom: 1px solid #ccc; }
+      .v-overlay__content { position: absolute; left: 10px; right: 10px; top: 20%; height: 40%; background: #eee; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
