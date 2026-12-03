@@ -12,7 +12,7 @@
 - **同期**: 1 つのフレームでのスクロール・画面遷移・クリック・入力を、他のフレームに再現します。カルーセルや表などの内側のスクロール領域も、先頭の項目がそろう位置まで追従します。
 - **ブラウザバー表示（bars）**: アドレスバーとツールバーが出ている状態の高さでフレームを作ります。`vh` で高さを決めた要素が実機ではみ出す量は `vhRisk()` で測れます。
 - **書き込みブロック**: 各フレームに書き込み系 API を止めるフックを入れるため、共有環境でも安全に確認できます。
-- **ヘッドレス実行**: 全サイズを並列で実行して、ボタン切れ・横スクロール・`vh` はみ出しを測り、ケースごとに OK / NG ラベル付きのコンタクトシートを出力します。PR にそのまま貼れます。
+- **ヘッドレス実行**: 全サイズを並列で実行して、エラー・ダイアログ未表示・横スクロール・`vh` はみ出しを測り、ケースごとに OK / NG ラベル付きのコンタクトシートを出力します。PR にそのまま貼れます。ボタン切れなどプロジェクト固有の判定は、設定ファイルの `measure` / `problems` に書きます。
 
 ### インストール
 
@@ -35,6 +35,16 @@ Claude Code に「この画面を複数サイズで見せて」のように頼�
 - ブラウザバーの高さは推定値です。実機の値に合わせる手順は SKILL.md にあります。
 - 本物の新規タブやパスワードマネージャーは再現できません。実機で確認してください。
 
+### 設定ファイルの例
+
+[examples/demo-shop](examples/demo-shop) は、ヘッドレス実行の設定ファイル（`demo-shop.config.cjs`）と小さなデモアプリです。`measure` で購入ボタンの下端が画面からはみ出す量を測り、`problems` でそれを NG の理由にします。
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node scripts/viewport-run.cjs examples/demo-shop/demo-shop.config.cjs
+```
+
+結果は `examples/demo-shop/out/contact.png` に出力され、375×548（iPhone SE）だけが「購入ボタンが 84px 切れる」で NG になります。
+
 ### セルフテスト
 
 ```bash
@@ -53,7 +63,7 @@ A Claude Code skill that shows one web screen at many phone and tablet sizes at 
 - **Sync**: scrolling, navigation, clicks and typing in one frame are replayed in the others. Inner scroll areas such as carousels and tables follow so the same item sits at their leading edge.
 - **Browser-bar frames (`bars`)**: each frame has the height a phone shows while its address bar and toolbar are visible. `vhRisk()` reports elements sized in `vh` that overflow on a real phone.
 - **Write block**: every frame gets a hook that stubs write API calls, so a shared environment stays untouched.
-- **Headless run**: every size runs in parallel, measures cut-off buttons, horizontal scroll and `vh` overflow, and writes one contact sheet per case with OK / NG labels, ready for a pull request.
+- **Headless run**: every size runs in parallel, checks errors, dialogs that did not open, horizontal scroll and `vh` overflow, and writes one contact sheet per case with OK / NG labels, ready for a pull request. Project-specific checks such as cut-off buttons go into the config's `measure` / `problems`.
 
 ### Install
 
@@ -75,6 +85,16 @@ Ask Claude Code something like "show this screen at several phone sizes" and the
 - Same-origin iframes only.
 - Browser-bar heights are estimates; SKILL.md explains how to calibrate them on a real device.
 - A real new tab or a password manager cannot be shown; check those on a device.
+
+### Example config
+
+[examples/demo-shop](examples/demo-shop) holds a headless-run config (`demo-shop.config.cjs`) and a tiny demo app. `measure` reads how far the buy button's bottom edge passes the screen, and `problems` turns that into an NG reason.
+
+```bash
+PLAYWRIGHT_MODULE=/path/to/node_modules/playwright node scripts/viewport-run.cjs examples/demo-shop/demo-shop.config.cjs
+```
+
+The sheet lands in `examples/demo-shop/out/contact.png`; only 375×548 (iPhone SE) is NG, with "購入ボタンが 84px 切れる".
 
 ### Self-test
 
