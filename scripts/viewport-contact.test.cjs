@@ -36,7 +36,11 @@ test('an unsure row is never ok, and ng wins over unsure', () => {
 });
 
 test('build makes one section per case and one figure per measured frame', () => {
-  const cases = [{ name: 'dialog one', path: '/home' }, { name: 'phone-only', path: '/list' }, { name: 'not-run', path: '/x' }];
+  const cases = [
+    { name: 'dialog one', path: '/home' },
+    { name: 'phone-only', path: '/list' },
+    { name: 'not-run', path: '/x' },
+  ];
   const rows = [
     { case: 'dialog one', frame: '360x800-bars', note: 'open', hScroll: 0 },
     { case: 'dialog one', frame: '375x667-bars', note: 'open', hScroll: 8 },
@@ -60,7 +64,14 @@ test('build makes one section per case and one figure per measured frame', () =>
 });
 
 test('build shows a placeholder when the screenshot file is missing', () => {
-  const { html } = build({ title: 't', cases: [{ name: 'c', path: '/' }], frames, rows: [{ case: 'c', frame: '360x800-bars', error: 'page crashed' }], hasShot: () => false, scale: 0.25 });
+  const { html } = build({
+    title: 't',
+    cases: [{ name: 'c', path: '/' }],
+    frames,
+    rows: [{ case: 'c', frame: '360x800-bars', error: 'page crashed' }],
+    hasShot: () => false,
+    scale: 0.25,
+  });
   assert.ok(html.includes('<div class="none" style="width:90px;height:180px">no screenshot</div>'));
   assert.ok(!html.includes('<img'));
 });

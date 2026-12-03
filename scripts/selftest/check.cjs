@@ -3,7 +3,11 @@ const path = require('path');
 
 const [dir, tag, code, wall] = process.argv.slice(2);
 const read = (f) => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : '');
-const last = read(path.join(dir, `log-${tag}.txt`)).trim().split('\n').filter((l) => l.startsWith('{')).pop();
+const last = read(path.join(dir, `log-${tag}.txt`))
+  .trim()
+  .split('\n')
+  .filter((l) => l.startsWith('{'))
+  .pop();
 const s = last ? JSON.parse(last) : null;
 const server = read(path.join(dir, `server-${tag}.json`));
 const srv = server ? JSON.parse(server) : null;
@@ -31,17 +35,37 @@ const expectations = {
     ['each URL fetched once', !!srv && Object.values(srv.paths).every((n) => n === 1)],
     ['external asset fetched outside the STG budget', s?.external?.attempts >= 2 && !!srv?.paths['/img/ext.png']],
     ['404 images do not mark rows', s?.apiUnsure === 0 && !!srv?.paths['/img/missing.png']],
-    ['contact sheet written for 3 cases', s?.contact?.images === 3 && s.contact.ok === 12 && !s.contact.ng && fs.existsSync(s.contact.sheet ?? '') && fs.existsSync(path.join(dir, `out-${tag}`, 'contact', 'c1.png'))],
+    [
+      'contact sheet written for 3 cases',
+      s?.contact?.images === 3 &&
+        s.contact.ok === 12 &&
+        !s.contact.ng &&
+        fs.existsSync(s.contact.sheet ?? '') &&
+        fs.existsSync(path.join(dir, `out-${tag}`, 'contact', 'c1.png')),
+    ],
   ],
   record: () => [...live(s), ['snapshot saved', s?.snapshot?.note === 'saved']],
   replay: () => [...live(s), ['0 STG attempts', s?.stg?.attempts === 0], ['0 misses', !Object.keys(s?.snapshot?.misses ?? {}).length]],
-  partial: () => [['exit 6', exit === 6], ['snapshot not saved', /^not saved/.test(s?.snapshot?.note ?? '')]],
+  partial: () => [
+    ['exit 6', exit === 6],
+    ['snapshot not saved', /^not saved/.test(s?.snapshot?.note ?? '')],
+  ],
   flaky: () => [...live(s), ['breaker opened', s?.stg?.breaker?.opens >= 1]],
   flakyimg: () => [...live(s), ['breaker closed again', /breaker closed/.test(trail)]],
   recimg: () => [...live(s), ['snapshot saved', s?.snapshot?.note === 'saved']],
   replayimg: () => [...live(s), ['0 STG attempts', s?.stg?.attempts === 0], ['0 misses', !Object.keys(s?.snapshot?.misses ?? {}).length]],
-  down: () => [['exit 4', exit === 4], ['stopped as outage', /^stg outage/.test(s?.stopped ?? '')], ['exited within 60 s', Number(wall) < 60], ['probes at least 1.5 s apart', probes.length > 1 && probes.every((t, i) => i === 0 || t - probes[i - 1] >= 1.5)]],
-  downimg: () => [['exit 4', exit === 4], ['stopped as outage', /^stg outage/.test(s?.stopped ?? '')], ['exited within 60 s', Number(wall) < 60], ['an asset probe met a block', /\/img\/\* a\d+ probe 200 html/.test(trail)]],
+  down: () => [
+    ['exit 4', exit === 4],
+    ['stopped as outage', /^stg outage/.test(s?.stopped ?? '')],
+    ['exited within 60 s', Number(wall) < 60],
+    ['probes at least 1.5 s apart', probes.length > 1 && probes.every((t, i) => i === 0 || t - probes[i - 1] >= 1.5)],
+  ],
+  downimg: () => [
+    ['exit 4', exit === 4],
+    ['stopped as outage', /^stg outage/.test(s?.stopped ?? '')],
+    ['exited within 60 s', Number(wall) < 60],
+    ['an asset probe met a block', /\/img\/\* a\d+ probe 200 html/.test(trail)],
+  ],
 };
 const checks = [...common, ...(expectations[tag]?.() ?? [['known scenario', false]])];
 const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);

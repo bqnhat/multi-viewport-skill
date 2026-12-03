@@ -60,7 +60,8 @@ becomes 844×340, full screen 844×390), and its `lvh` is the upright width.
 - A defect seen in `bars` is a real defect: users always meet the bars-visible state first.
 - Calibrate a device by opening any page on the real phone right after load and reading
   `innerWidth`, `innerHeight` (→ `barsHeight`) and, after scrolling until the bars collapse,
-  `innerHeight` again (→ `lvh`). Replace the row in `viewport-viewer.js` or pass `sizes`.
+  `innerHeight` again (→ `lvh`). Replace the row in `scripts/viewer/10-frame-sizes.js` and build
+  the viewer again (see **Self-test**), or pass `sizes`.
 
 ## Setup
 
@@ -473,6 +474,12 @@ real Playwright input (wheel on the page, an inner list and a sideways table, cl
 link, a route change, two frames navigating in a row, and **☝** turning itself off when a frame loses its hook).
 `bash ~/.claude/skills/multi-viewport/scripts/selftest/run.sh grid` runs one scenario (about 90 s);
 run it after any change to the viewer.
+The runner is `scripts/viewport-run.cjs` plus its modules in `scripts/run/`; `sha.runner` in the
+final JSON line hashes them and `scripts/viewer/35-page-tools.js`, which the runner's page helpers
+also load, so a change there needs the full self-test.
+The viewer's source is the part files in `scripts/viewer/`, joined in file-name order;
+`scripts/viewport-viewer.js` is generated from them. Edit a part, never the generated file, then
+write it again: `node ~/.claude/skills/multi-viewport/scripts/viewer/build.cjs`.
 Each scenario prints PASS or FAIL with the failed checks: exit code, errors, writes and WebSocket
 handshakes that reached the server, URLs fetched more than once, an `assetOrigins` host and 404
 images that must not mark rows, snapshot saved or refused, probe spacing, and an outage stop within

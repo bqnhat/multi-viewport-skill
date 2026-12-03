@@ -62,9 +62,22 @@ for (const port of [4598, 4597]) {
     stats.wsUpgrades++;
     save();
     if (process.env.WS !== 'accept') return socket.destroy();
-    const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+    const accept = crypto
+      .createHash('sha1')
+      .update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11')
+      .digest('base64');
     const protocol = (req.headers['sec-websocket-protocol'] || '').split(',')[0].trim();
-    socket.write(['HTTP/1.1 101 Switching Protocols', 'Upgrade: websocket', 'Connection: Upgrade', 'Sec-WebSocket-Accept: ' + accept, ...(protocol ? ['Sec-WebSocket-Protocol: ' + protocol] : []), '', ''].join('\r\n'));
+    socket.write(
+      [
+        'HTTP/1.1 101 Switching Protocols',
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        'Sec-WebSocket-Accept: ' + accept,
+        ...(protocol ? ['Sec-WebSocket-Protocol: ' + protocol] : []),
+        '',
+        '',
+      ].join('\r\n'),
+    );
     socket.write(Buffer.concat([Buffer.from([0x81, 5]), Buffer.from('hello')]));
     socket.on('error', () => {});
     socket.on('data', (chunk) => {

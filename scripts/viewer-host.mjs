@@ -59,7 +59,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 export function writeViewerHost(appDir, { hook } = {}) {
   const resolved = path.resolve(appDir);
-  if (!existsSync(path.join(resolved, 'node_modules'))) throw new Error(`${resolved} has no node_modules; pass the Vite app directory after installing it`);
+  if (!existsSync(path.join(resolved, 'node_modules')))
+    throw new Error(`${resolved} has no node_modules; pass the Vite app directory after installing it`);
   if (!hook || !existsSync(hook)) throw new Error('--hook <write-block hook file> is required and must exist');
   const dir = path.join(resolved, 'node_modules', 'vp-viewer');
   mkdirSync(dir, { recursive: true });

@@ -47,7 +47,9 @@ function build({ title, cases, frames, rows, scale = 0.5, problemsOf, unsure, ha
       }
       if (figures.length) groups.push(`<h3>${escapeHtml(MODE_TITLE[mode] ?? mode)}</h3><div class="row">${figures.join('')}</div>`);
     }
-    sections.push(`<section data-case="${escapeHtml(c.name)}"><h2>${escapeHtml(c.name)} <small>${escapeHtml(c.path ?? '')}</small></h2>${groups.join('')}</section>`);
+    sections.push(
+      `<section data-case="${escapeHtml(c.name)}"><h2>${escapeHtml(c.name)} <small>${escapeHtml(c.path ?? '')}</small></h2>${groups.join('')}</section>`,
+    );
   }
   const html = `<!doctype html>
 <html>

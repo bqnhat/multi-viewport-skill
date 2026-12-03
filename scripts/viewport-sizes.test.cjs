@@ -47,7 +47,10 @@ test('--landscape adds turned frames to the default run', () => {
 });
 
 test('a config with its own sizes runs exactly those', () => {
-  const configSizes = [['a', 360, 640], ['b', 390, 844]];
+  const configSizes = [
+    ['a', 360, 640],
+    ['b', 390, 844],
+  ];
   assert.deepEqual(keys(pickSizes({ viewerSizes, configSizes })), ['360x640', '390x844']);
   assert.deepEqual(keys(pickSizes({ viewerSizes, configSizes, configLandscape: ['390x844'] })), ['360x640', '390x844', '844x390']);
   assert.deepEqual(keys(pickSizes({ viewerSizes, configSizes, argSizes: ['390x844'] })), ['390x844']);

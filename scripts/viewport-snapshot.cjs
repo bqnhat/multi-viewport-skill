@@ -7,7 +7,11 @@ const ROOT = path.join(process.env.LOCALAPPDATA || path.join(require('os').homed
 
 const stable = (value) => {
   if (Array.isArray(value)) return `[${value.map(stable).join(',')}]`;
-  if (value && typeof value === 'object') return `{${Object.keys(value).sort().map((k) => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`;
+  if (value && typeof value === 'object')
+    return `{${Object.keys(value)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stable(value[k])}`)
+      .join(',')}}`;
   return JSON.stringify(value);
 };
 
@@ -49,8 +53,12 @@ function open({ mode, name, origin, ttlMs = 2 * 60 * 60 * 1000, dir }) {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     recordedAt = data.recordedAt;
     const age = Date.now() - Date.parse(recordedAt);
-    if (age > ttlMs) throw new Error(`snapshot is ${Math.round(age / 60000)} min old (limit ${Math.round(ttlMs / 60000)} min); run again with --api record`);
-    for (const e of data.entries) entries.set(e.key, { status: e.status, headers: { 'content-type': e.contentType }, body: Buffer.from(e.body, 'base64'), bad: false });
+    if (age > ttlMs)
+      throw new Error(
+        `snapshot is ${Math.round(age / 60000)} min old (limit ${Math.round(ttlMs / 60000)} min); run again with --api record`,
+      );
+    for (const e of data.entries)
+      entries.set(e.key, { status: e.status, headers: { 'content-type': e.contentType }, body: Buffer.from(e.body, 'base64'), bad: false });
   }
   const misses = new Map();
   const wanted = new Set();
@@ -73,7 +81,12 @@ function open({ mode, name, origin, ttlMs = 2 * 60 * 60 * 1000, dir }) {
     save() {
       if (mode !== 'record' || !entries.size) return;
       recordedAt = new Date().toISOString();
-      const list = [...entries].map(([key, h]) => ({ key, status: h.status, contentType: h.headers['content-type'], body: Buffer.from(h.body).toString('base64') }));
+      const list = [...entries].map(([key, h]) => ({
+        key,
+        status: h.status,
+        contentType: h.headers['content-type'],
+        body: Buffer.from(h.body).toString('base64'),
+      }));
       const tmp = `${file}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ recordedAt, origin, name, entries: list }));
       fs.renameSync(tmp, file);

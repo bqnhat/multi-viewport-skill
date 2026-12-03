@@ -31,7 +31,10 @@
   const R = Math.round;
 
   if (!window.__vpHostPage) {
-    return { installed: false, reason: `this tab is not the viewer host; navigate it to ${location.origin}/node_modules/vp-viewer/index.htm (multi-viewport scripts/viewer-host.mjs) and run again` };
+    return {
+      installed: false,
+      reason: `this tab is not the viewer host; navigate it to ${location.origin}/node_modules/vp-viewer/index.htm (multi-viewport scripts/viewer-host.mjs) and run again`,
+    };
   }
   let hookSrc = cfg.hook ? `(${cfg.hook.toString()})` : null;
   try {
@@ -50,7 +53,17 @@
   let busy = false;
 
   const shareSkip = new RegExp(cfg.shareSkip ?? '(^|/)(login|download-[\\w-]+)$');
-  const newShare = (page) => ({ page, store: new Map(), perKey: new Map(), passed: new Map(), sockets: new Map(), sent: 0, served: 0, wsReal: 0, wsAttached: 0 });
+  const newShare = (page) => ({
+    page,
+    store: new Map(),
+    perKey: new Map(),
+    passed: new Map(),
+    sockets: new Map(),
+    sent: 0,
+    served: 0,
+    wsReal: 0,
+    wsAttached: 0,
+  });
   const endShare = () => {
     if (!share) return;
     for (const hub of share.sockets.values()) {
@@ -73,7 +86,8 @@
       const sentAt = Date.parse(line.slice(5));
       return Number.isNaN(sentAt) ? line : `date: ${new Date(sentAt + Date.now() - record.at).toUTCString()}`;
     });
-  const badAnswer = (record) => record.status >= 500 || record.status === 429 || /text\/html/i.test(headerOf(record.headers, 'content-type') ?? '');
+  const badAnswer = (record) =>
+    record.status >= 500 || record.status === 429 || /text\/html/i.test(headerOf(record.headers, 'content-type') ?? '');
   const shareKeyOf = (st, cw, method, url, body) => {
     if (!st) return null;
     let target;
@@ -84,7 +98,8 @@
     }
     const verb = String(method ?? 'GET').toUpperCase();
     const reads = verb === 'GET' || verb === 'HEAD';
-    const shareable = /^https?:$/.test(target.protocol) && !shareSkip.test(target.pathname) && (body == null || (!reads && typeof body === 'string'));
+    const shareable =
+      /^https?:$/.test(target.protocol) && !shareSkip.test(target.pathname) && (body == null || (!reads && typeof body === 'string'));
     if (shareable) return `${verb} ${target.href} ${body ?? ''}`;
     const label = `${verb} ${target.pathname}`;
     st.passed.set(label, (st.passed.get(label) ?? 0) + 1);
@@ -119,61 +134,54 @@
     pending.add(owner);
     return owner;
   };
-  const mirrorSocket = (st, cw, url, protocols, leaving) => {
-    const href = new URL(String(url), cw.location.href).href;
-    const key = `${href} ${[].concat(protocols ?? []).join(',')}`;
-    let hub = st.sockets.get(key);
-    if (!hub || hub.real.readyState > 1) {
-      const fresh = { real: protocols === undefined ? new WebSocket(href) : new WebSocket(href, protocols), mirrors: new Set(), log: [] };
-      for (const type of ['open', 'message', 'error', 'close']) {
-        fresh.real.addEventListener(type, (event) => {
-          if (type === 'message' && fresh.log.push(event) > 200) fresh.log.shift();
-          for (const mirror of [...fresh.mirrors]) if (mirror.live || type === 'close') mirror.deliver(type, event);
-        });
-      }
-      st.sockets.set(key, fresh);
-      st.wsReal++;
-      hub = fresh;
+  const socketEvents = ['open', 'message', 'error', 'close'];
+  const socketHub = (st, key, href, protocols) => {
+    const known = st.sockets.get(key);
+    if (known && known.real.readyState <= 1) return known;
+    const fresh = { real: protocols === undefined ? new WebSocket(href) : new WebSocket(href, protocols), mirrors: new Set(), log: [] };
+    for (const type of socketEvents) {
+      fresh.real.addEventListener(type, (event) => {
+        if (type === 'message' && fresh.log.push(event) > 200) fresh.log.shift();
+        for (const mirror of [...fresh.mirrors]) if (mirror.live || type === 'close') mirror.deliver(type, event);
+      });
     }
-    st.wsAttached++;
-    const target = new cw.EventTarget();
-    const on = {};
-    let closed = false;
-    let socket = null;
-    const emit = (event) => {
-      try {
-        on[event.type]?.call(socket, event);
-      } catch {}
-      target.dispatchEvent(event);
-    };
-    const mirror = {
-      live: hub.real.readyState !== 1,
-      deliver: (type, event) => {
-        if (closed) return;
-        try {
-          if (type === 'close') {
-            closed = true;
-            hub.mirrors.delete(mirror);
-            emit(new cw.CloseEvent('close', { code: event.code, reason: event.reason, wasClean: event.wasClean }));
-          } else if (type === 'message') emit(new cw.MessageEvent('message', { data: event.data, origin: event.origin }));
-          else emit(new cw.Event(type));
-        } catch {
-          detach();
-        }
-      },
-    };
-    const detach = () => {
-      if (closed) return;
-      closed = true;
-      hub.mirrors.delete(mirror);
-      if (hub.mirrors.size) return;
-      try {
-        hub.real.close();
-      } catch {}
-    };
-    hub.mirrors.add(mirror);
-    socket = {
-      url: href,
+    st.sockets.set(key, fresh);
+    st.wsReal++;
+    return fresh;
+  };
+  const emitOn = (m, event) => {
+    try {
+      m.on[event.type]?.call(m.socket, event);
+    } catch {}
+    m.target.dispatchEvent(event);
+  };
+  const detachMirror = (m) => {
+    if (m.closed) return;
+    m.closed = true;
+    m.hub.mirrors.delete(m.mirror);
+    if (m.hub.mirrors.size) return;
+    try {
+      m.hub.real.close();
+    } catch {}
+  };
+  const deliverTo = (m, type, event) => {
+    if (m.closed) return;
+    const { cw } = m;
+    try {
+      if (type === 'close') {
+        m.closed = true;
+        m.hub.mirrors.delete(m.mirror);
+        emitOn(m, new cw.CloseEvent('close', { code: event.code, reason: event.reason, wasClean: event.wasClean }));
+      } else if (type === 'message') emitOn(m, new cw.MessageEvent('message', { data: event.data, origin: event.origin }));
+      else emitOn(m, new cw.Event(type));
+    } catch {
+      detachMirror(m);
+    }
+  };
+  const socketFace = (m) => {
+    const { hub, target } = m;
+    const socket = {
+      url: m.href,
       extensions: '',
       binaryType: 'blob',
       bufferedAmount: 0,
@@ -182,7 +190,7 @@
       CLOSING: 2,
       CLOSED: 3,
       get readyState() {
-        return closed ? 3 : hub.real.readyState;
+        return m.closed ? 3 : hub.real.readyState;
       },
       get protocol() {
         return hub.real.protocol;
@@ -191,150 +199,89 @@
       removeEventListener: (...args) => target.removeEventListener(...args),
       dispatchEvent: (event) => target.dispatchEvent(event),
       send: (data) => {
-        if (!closed && hub.real.readyState === 1 && [...hub.mirrors][0] === mirror) hub.real.send(data);
+        if (!m.closed && hub.real.readyState === 1 && [...hub.mirrors][0] === m.mirror) hub.real.send(data);
       },
       close: () => {
-        if (closed) return;
-        detach();
+        if (m.closed) return;
+        detachMirror(m);
         setTimeout(() => {
           try {
-            emit(new cw.CloseEvent('close', { code: 1000, wasClean: true }));
+            emitOn(m, new m.cw.CloseEvent('close', { code: 1000, wasClean: true }));
           } catch {}
         }, 0);
       },
     };
-    for (const type of ['open', 'message', 'error', 'close']) {
+    for (const type of socketEvents) {
       Object.defineProperty(socket, `on${type}`, {
         enumerable: true,
-        get: () => on[type] ?? null,
+        get: () => m.on[type] ?? null,
         set: (handler) => {
-          on[type] = typeof handler === 'function' ? handler : null;
+          m.on[type] = typeof handler === 'function' ? handler : null;
         },
       });
     }
-    if (!mirror.live) {
+    return socket;
+  };
+  const mirrorSocket = (st, cw, url, protocols, leaving) => {
+    const href = new URL(String(url), cw.location.href).href;
+    const hub = socketHub(st, `${href} ${[].concat(protocols ?? []).join(',')}`, href, protocols);
+    st.wsAttached++;
+    const m = { cw, hub, href, target: new cw.EventTarget(), on: {}, closed: false, socket: null, mirror: null };
+    m.mirror = { live: hub.real.readyState !== 1, deliver: (type, event) => deliverTo(m, type, event) };
+    hub.mirrors.add(m.mirror);
+    m.socket = socketFace(m);
+    if (!m.mirror.live) {
       setTimeout(() => {
-        mirror.live = true;
-        mirror.deliver('open');
-        for (const event of hub.log.slice()) mirror.deliver('message', event);
+        m.mirror.live = true;
+        m.mirror.deliver('open');
+        for (const event of hub.log.slice()) m.mirror.deliver('message', event);
       }, 0);
     }
-    leaving.push(detach);
-    return socket;
+    leaving.push(() => detachMirror(m));
+    return m.socket;
   };
   const release = (cell) => {
     for (const leave of cell.leaving.splice(0)) leave();
     for (const owner of [...cell.pending]) owner.fail();
   };
 
-  const install = (cell) => {
-    const frame = cell.frame;
-    let cw;
-    try {
-      cw = frame.contentWindow;
-      if (!cw || cw.location.href === 'about:blank' || !cw.document.body || cw.__writeBlock) return;
-    } catch {
-      return;
-    }
-    release(cell);
-    const st = share;
-    const { pending, leaving } = cell;
-    const d = cw.document;
-    const late = d.readyState === 'complete' || !!d.querySelector('#app')?.__vue_app__ || !!d.querySelector('#app')?.__vue__;
-    if (cfg.hideScrollbars !== false) {
-      const style = d.createElement('style');
-      style.textContent = '* { scrollbar-width: none; }';
-      (d.head ?? d.documentElement).appendChild(style);
-    }
-    if (cfg.freezeMotion !== false) {
-      const style = d.createElement('style');
-      style.textContent = '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; animation-duration: 0s !important; animation-delay: 0s !important; }';
-      (d.head ?? d.documentElement).appendChild(style);
-      const nativeAnimate = cw.Element.prototype.animate;
-      cw.Element.prototype.animate = function (keyframes, options) {
-        const zeroed = typeof options === 'object' && options ? { ...options, duration: 0, delay: 0, endDelay: 0 } : 0;
-        const animation = nativeAnimate.call(this, keyframes, zeroed);
+  const xhrFaked = {
+    readyState: () => 4,
+    status: (fake) => fake.status,
+    statusText: (fake) => fake.statusText,
+    responseText: (fake) => fake.text,
+    response: (fake, xhr) => {
+      if (xhr.responseType !== 'json') return fake.text;
+      if (!('json' in fake)) {
         try {
-          animation.finish();
-        } catch {}
-        return animation;
-      };
-      const nativeRaf = cw.requestAnimationFrame.bind(cw);
-      const nativeCancel = cw.cancelAnimationFrame.bind(cw);
-      const pending = new Map();
-      let nextId = 0;
-      cw.requestAnimationFrame = (cb) => {
-        const id = ++nextId;
-        const fire = (t) => {
-          const entry = pending.get(id);
-          if (!entry) return;
-          pending.delete(id);
-          nativeCancel(entry.raf);
-          cw.clearTimeout(entry.timer);
-          cb(t ?? cw.performance.now());
-        };
-        pending.set(id, { raf: nativeRaf(fire), timer: cw.setTimeout(() => fire(), 32) });
-        return id;
-      };
-      cw.cancelAnimationFrame = (id) => {
-        const entry = pending.get(id);
-        if (!entry) return;
-        pending.delete(id);
-        nativeCancel(entry.raf);
-        cw.clearTimeout(entry.timer);
-      };
-    }
-    if (cfg.blockHmr !== false || st) {
-      const NativeSocket = cw.WebSocket;
-      cw.WebSocket = new Proxy(NativeSocket, {
-        construct: (target, args) => {
-          if (cfg.blockHmr !== false && /^vite-/.test(String(args[1] ?? ''))) {
-            cw.__vpHmrStubbed = (cw.__vpHmrStubbed ?? 0) + 1;
-            return { url: String(args[0]), readyState: 0, CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3, addEventListener() {}, removeEventListener() {}, send() {}, close() {} };
-          }
-          return st ? mirrorSocket(st, cw, args[0], args[1], leaving) : Reflect.construct(target, args);
-        },
-      });
-    }
-    cw.__vpInflight = 0;
-    const xhrProto = cw.XMLHttpRequest.prototype;
-    const nativeOpen = xhrProto.open;
-    const nativeSend = xhrProto.send;
-    const nativeAbort = xhrProto.abort;
-    const nativeAllHeaders = xhrProto.getAllResponseHeaders;
-    const nativeHeader = xhrProto.getResponseHeader;
-    const meta = new WeakMap();
-    const fakes = new WeakMap();
-    const native = {};
-    const faked = {
-      readyState: () => 4,
-      status: (fake) => fake.status,
-      statusText: (fake) => fake.statusText,
-      responseText: (fake) => fake.text,
-      response: (fake, xhr) => {
-        if (xhr.responseType !== 'json') return fake.text;
-        if (!('json' in fake)) {
-          try {
-            fake.json = JSON.parse(fake.text);
-          } catch {
-            fake.json = null;
-          }
+          fake.json = JSON.parse(fake.text);
+        } catch {
+          fake.json = null;
         }
-        return fake.json;
-      },
-      responseURL: (fake) => fake.url,
-    };
-    for (const prop of Object.keys(faked)) {
+      }
+      return fake.json;
+    },
+    responseURL: (fake) => fake.url,
+  };
+  const fakeXhrFields = (xhrProto, fakes) => {
+    const native = {};
+    for (const prop of Object.keys(xhrFaked)) {
       native[prop] = Object.getOwnPropertyDescriptor(xhrProto, prop).get;
       Object.defineProperty(xhrProto, prop, {
         configurable: true,
         enumerable: true,
         get() {
           const fake = fakes.get(this);
-          return fake ? faked[prop](fake, this) : native[prop].call(this);
+          return fake ? xhrFaked[prop](fake, this) : native[prop].call(this);
         },
       });
     }
+    return native;
+  };
+  const patchXhrMethods = (xhrProto, { meta, fakes, nativeAllHeaders }) => {
+    const nativeOpen = xhrProto.open;
+    const nativeAbort = xhrProto.abort;
+    const nativeHeader = xhrProto.getResponseHeader;
     xhrProto.open = function (method, url, ...rest) {
       meta.set(this, { method, url, async: rest[0] !== false });
       fakes.delete(this);
@@ -353,124 +300,269 @@
       const fake = fakes.get(this);
       return fake ? headerOf(headersAt(fake), name) : nativeHeader.call(this, name);
     };
-    const send = function (body) {
-      const xhr = this;
-      const request = meta.get(xhr);
-      const replayable = request?.async && ['', 'text', 'json'].includes(xhr.responseType);
-      const key = request ? shareKeyOf(st, cw, request.method, request.url, replayable ? body : {}) : null;
-      cw.__vpInflight++;
-      let counted = true;
-      const done = () => {
-        if (!counted) return;
-        counted = false;
-        cw.__vpInflight--;
-      };
-      const direct = () => {
-        xhr.addEventListener('loadend', done, { once: true });
-        try {
-          return nativeSend.call(xhr, body);
-        } catch (error) {
-          done();
-          throw error;
+  };
+  const countInflight = (cw) => {
+    cw.__vpInflight++;
+    let counted = true;
+    return () => {
+      if (!counted) return;
+      counted = false;
+      cw.__vpInflight--;
+    };
+  };
+  const reuseXhr = (x, xhr, body, hit, done, current) => {
+    const { cw, st } = x;
+    st.served++;
+    hit.then(
+      (record) => {
+        done();
+        if (!current()) return;
+        x.fakes.set(xhr, { ...record });
+        for (const [type, EventType] of [
+          ['readystatechange', cw.Event],
+          ['load', cw.ProgressEvent],
+          ['loadend', cw.ProgressEvent],
+        ]) {
+          try {
+            xhr.dispatchEvent(new EventType(type));
+          } catch {}
         }
-      };
-      if (!key) return direct();
-      const current = () => !request.aborted && meta.get(xhr) === request;
-      const hit = st.store.get(key);
-      if (hit) {
-        st.served++;
-        hit.then(
-          (record) => {
-            done();
-            if (!current()) return;
-            fakes.set(xhr, { ...record });
-            for (const [type, EventType] of [['readystatechange', cw.Event], ['load', cw.ProgressEvent], ['loadend', cw.ProgressEvent]]) {
-              try {
-                xhr.dispatchEvent(new EventType(type));
-              } catch {}
-            }
-          },
-          () => {
-            done();
-            st.served--;
-            if (current()) send.call(xhr, body);
-          },
-        );
-        return undefined;
-      }
-      const owner = lead(st, key, pending);
-      xhr.addEventListener(
-        'loadend',
-        () => {
-          const status = native.status.call(xhr);
-          if (!status) return owner.fail();
-          const json = xhr.responseType === 'json';
-          owner.settle({
-            status,
-            statusText: native.statusText.call(xhr),
-            headers: nativeAllHeaders.call(xhr),
-            text: json ? JSON.stringify(native.response.call(xhr)) : native.responseText.call(xhr),
-            url: native.responseURL.call(xhr),
-          });
-        },
-        { once: true },
-      );
+      },
+      () => {
+        done();
+        st.served--;
+        if (current()) sendXhr(x, xhr, body);
+      },
+    );
+  };
+  const settleXhr = (x, xhr, owner) => {
+    const { native } = x;
+    xhr.addEventListener(
+      'loadend',
+      () => {
+        const status = native.status.call(xhr);
+        if (!status) return owner.fail();
+        const json = xhr.responseType === 'json';
+        owner.settle({
+          status,
+          statusText: native.statusText.call(xhr),
+          headers: x.nativeAllHeaders.call(xhr),
+          text: json ? JSON.stringify(native.response.call(xhr)) : native.responseText.call(xhr),
+          url: native.responseURL.call(xhr),
+        });
+      },
+      { once: true },
+    );
+  };
+  const sendXhr = (x, xhr, body) => {
+    const { cw, st, meta } = x;
+    const request = meta.get(xhr);
+    const replayable = request?.async && ['', 'text', 'json'].includes(xhr.responseType);
+    const key = request ? shareKeyOf(st, cw, request.method, request.url, replayable ? body : {}) : null;
+    const done = countInflight(cw);
+    const direct = () => {
+      xhr.addEventListener('loadend', done, { once: true });
       try {
-        return direct();
+        return x.nativeSend.call(xhr, body);
       } catch (error) {
-        owner.fail();
+        done();
         throw error;
       }
     };
-    xhrProto.send = send;
-    const nativeFetch = cw.fetch;
-    const answer = (record) => {
-      const headers = headersAt(record)
-        .split(/\r?\n/)
-        .filter((line) => line.includes(':'))
-        .map((line) => [line.slice(0, line.indexOf(':')).trim(), line.slice(line.indexOf(':') + 1).trim()]);
-      const response = new cw.Response([204, 205, 304].includes(record.status) ? null : record.text, { status: record.status, statusText: record.statusText, headers });
-      Object.defineProperty(response, 'url', { value: record.url });
-      return response;
+    if (!key) return direct();
+    const current = () => !request.aborted && meta.get(xhr) === request;
+    const hit = st.store.get(key);
+    if (hit) {
+      reuseXhr(x, xhr, body, hit, done, current);
+      return undefined;
+    }
+    const owner = lead(st, key, x.pending);
+    settleXhr(x, xhr, owner);
+    try {
+      return direct();
+    } catch (error) {
+      owner.fail();
+      throw error;
+    }
+  };
+  const patchXhr = (cw, st, pending) => {
+    const xhrProto = cw.XMLHttpRequest.prototype;
+    const x = {
+      cw,
+      st,
+      pending,
+      nativeSend: xhrProto.send,
+      nativeAllHeaders: xhrProto.getAllResponseHeaders,
+      meta: new WeakMap(),
+      fakes: new WeakMap(),
     };
-    const sharedFetch = (key, input, init) => {
-      const hit = st.store.get(key);
-      if (hit) {
-        st.served++;
-        return hit.then(answer, () => {
+    x.native = fakeXhrFields(xhrProto, x.fakes);
+    patchXhrMethods(xhrProto, x);
+    xhrProto.send = function (body) {
+      return sendXhr(x, this, body);
+    };
+  };
+  const answerOf = (cw, record) => {
+    const headers = headersAt(record)
+      .split(/\r?\n/)
+      .filter((line) => line.includes(':'))
+      .map((line) => [line.slice(0, line.indexOf(':')).trim(), line.slice(line.indexOf(':') + 1).trim()]);
+    const response = new cw.Response([204, 205, 304].includes(record.status) ? null : record.text, {
+      status: record.status,
+      statusText: record.statusText,
+      headers,
+    });
+    Object.defineProperty(response, 'url', { value: record.url });
+    return response;
+  };
+  const sharedFetch = (f, key, input, init) => {
+    const { cw, st } = f;
+    const hit = st.store.get(key);
+    if (hit) {
+      st.served++;
+      return hit.then(
+        (record) => answerOf(cw, record),
+        () => {
           st.served--;
-          return sharedFetch(key, input, init);
-        });
-      }
-      const owner = lead(st, key, pending);
-      return nativeFetch.call(cw, input, init).then(
-        (response) => {
-          if (!/json|javascript|xml|text\/(?!event-stream)/i.test(response.headers.get('content-type') ?? '')) owner.fail();
-          else {
-            response
-              .clone()
-              .text()
-              .then(
-                (text) => owner.settle({ status: response.status, statusText: response.statusText, headers: [...response.headers].map(([name, value]) => `${name}: ${value}\r\n`).join(''), text, url: response.url }),
-                () => owner.fail(),
-              );
-          }
-          return response;
-        },
-        (error) => {
-          owner.fail();
-          throw error;
+          return sharedFetch(f, key, input, init);
         },
       );
-    };
+    }
+    const owner = lead(st, key, f.pending);
+    return f.nativeFetch.call(cw, input, init).then(
+      (response) => {
+        if (!/json|javascript|xml|text\/(?!event-stream)/i.test(response.headers.get('content-type') ?? '')) owner.fail();
+        else {
+          response
+            .clone()
+            .text()
+            .then(
+              (text) =>
+                owner.settle({
+                  status: response.status,
+                  statusText: response.statusText,
+                  headers: [...response.headers].map(([name, value]) => `${name}: ${value}\r\n`).join(''),
+                  text,
+                  url: response.url,
+                }),
+              () => owner.fail(),
+            );
+        }
+        return response;
+      },
+      (error) => {
+        owner.fail();
+        throw error;
+      },
+    );
+  };
+  const patchFetch = (cw, st, pending) => {
+    const f = { cw, st, pending, nativeFetch: cw.fetch };
     cw.fetch = (input, init) => {
       const isRequest = input instanceof cw.Request;
       const method = String(init?.method ?? (isRequest ? input.method : 'GET')).toUpperCase();
       const body = isRequest && !['GET', 'HEAD'].includes(method) ? {} : (init?.body ?? null);
       const key = shareKeyOf(st, cw, method, isRequest ? input.url : input, body);
       cw.__vpInflight++;
-      return (key ? sharedFetch(key, input, init) : nativeFetch.call(cw, input, init)).finally(() => cw.__vpInflight--);
+      return (key ? sharedFetch(f, key, input, init) : f.nativeFetch.call(cw, input, init)).finally(() => cw.__vpInflight--);
     };
+  };
+  const addStyle = (d, css) => {
+    const style = d.createElement('style');
+    style.textContent = css;
+    (d.head ?? d.documentElement).appendChild(style);
+  };
+  const instantAnimate = (cw) => {
+    const nativeAnimate = cw.Element.prototype.animate;
+    cw.Element.prototype.animate = function (keyframes, options) {
+      const zeroed = typeof options === 'object' && options ? { ...options, duration: 0, delay: 0, endDelay: 0 } : 0;
+      const animation = nativeAnimate.call(this, keyframes, zeroed);
+      try {
+        animation.finish();
+      } catch {}
+      return animation;
+    };
+  };
+  const timedFrames = (cw) => {
+    const nativeRaf = cw.requestAnimationFrame.bind(cw);
+    const nativeCancel = cw.cancelAnimationFrame.bind(cw);
+    const pending = new Map();
+    let nextId = 0;
+    cw.requestAnimationFrame = (cb) => {
+      const id = ++nextId;
+      const fire = (t) => {
+        const entry = pending.get(id);
+        if (!entry) return;
+        pending.delete(id);
+        nativeCancel(entry.raf);
+        cw.clearTimeout(entry.timer);
+        cb(t ?? cw.performance.now());
+      };
+      pending.set(id, { raf: nativeRaf(fire), timer: cw.setTimeout(() => fire(), 32) });
+      return id;
+    };
+    cw.cancelAnimationFrame = (id) => {
+      const entry = pending.get(id);
+      if (!entry) return;
+      pending.delete(id);
+      nativeCancel(entry.raf);
+      cw.clearTimeout(entry.timer);
+    };
+  };
+  const freezeMotion = (cw, d) => {
+    addStyle(
+      d,
+      '*, *::before, *::after { transition-duration: 0s !important; transition-delay: 0s !important; animation-duration: 0s !important; animation-delay: 0s !important; }',
+    );
+    instantAnimate(cw);
+    timedFrames(cw);
+  };
+  const patchSocket = (cw, st, leaving) => {
+    const NativeSocket = cw.WebSocket;
+    cw.WebSocket = new Proxy(NativeSocket, {
+      construct: (target, args) => {
+        if (cfg.blockHmr !== false && /^vite-/.test(String(args[1] ?? ''))) {
+          cw.__vpHmrStubbed = (cw.__vpHmrStubbed ?? 0) + 1;
+          return {
+            url: String(args[0]),
+            readyState: 0,
+            CONNECTING: 0,
+            OPEN: 1,
+            CLOSING: 2,
+            CLOSED: 3,
+            addEventListener() {},
+            removeEventListener() {},
+            send() {},
+            close() {},
+          };
+        }
+        return st ? mirrorSocket(st, cw, args[0], args[1], leaving) : Reflect.construct(target, args);
+      },
+    });
+  };
+  const frameWindow = (frame) => {
+    try {
+      const cw = frame.contentWindow;
+      if (!cw || cw.location.href === 'about:blank' || !cw.document.body || cw.__writeBlock) return null;
+      return cw;
+    } catch {
+      return null;
+    }
+  };
+  const install = (cell) => {
+    const cw = frameWindow(cell.frame);
+    if (!cw) return;
+    release(cell);
+    const st = share;
+    const { pending, leaving } = cell;
+    const d = cw.document;
+    const late = d.readyState === 'complete' || !!d.querySelector('#app')?.__vue_app__ || !!d.querySelector('#app')?.__vue__;
+    if (cfg.hideScrollbars !== false) addStyle(d, '* { scrollbar-width: none; }');
+    if (cfg.freezeMotion !== false) freezeMotion(cw, d);
+    if (cfg.blockHmr !== false || st) patchSocket(cw, st, leaving);
+    cw.__vpInflight = 0;
+    patchXhr(cw, st, pending);
+    patchFetch(cw, st, pending);
     cw.performance.setResourceTimingBufferSize?.(5000);
     cw.eval(hookSrc)({ ...cfg.hookConfig, label: `${label} viewer` });
     attachSync(cell, cw);
@@ -479,6 +571,65 @@
     if (late) lateInstalls++;
   };
 
+  const pageTools = (d, w, sleep) => {
+    const visible = (el) => el.getClientRects().length > 0 && w.getComputedStyle(el).visibility !== 'hidden';
+    const find = (selector, o = {}) =>
+      [...d.querySelectorAll(selector)].find(
+        (el) =>
+          (o.hidden || visible(el)) &&
+          (o.text == null || el.textContent.trim() === o.text) &&
+          (!o.within || el.closest(o.within)) &&
+          (!o.notWithin || !el.closest(o.notWithin)),
+      ) ?? null;
+    const waitUntil = async (selector, o, end) => {
+      for (;;) {
+        const el = find(selector, o);
+        if (el || Date.now() > end) return el;
+        await sleep(100);
+      }
+    };
+    return { visible, find, waitUntil };
+  };
+  const vhScan = (d, visible, lvh, limit, describe) => {
+    const frameH = d.documentElement.clientHeight;
+    const unit = /(-?[\d.]+)l?vh\b/;
+    const props = ['height', 'max-height', 'min-height'];
+    const found = [];
+    const seen = new Set();
+    const add = (el, prop, value) => {
+      if (found.length >= limit || seen.has(el) || !value || !visible(el)) return;
+      const m = value.match(unit);
+      if (!m) return;
+      seen.add(el);
+      const grows = Math.round((Number(m[1]) * (lvh - frameH)) / 100);
+      found.push(describe(el, prop, value, grows, frameH));
+    };
+    const walk = (rules) => {
+      for (const rule of rules) {
+        if (rule.cssRules && !rule.selectorText) {
+          walk(rule.cssRules);
+          continue;
+        }
+        if (!rule.selectorText || !rule.style) continue;
+        for (const prop of props) {
+          const value = rule.style.getPropertyValue(prop);
+          if (!value || !unit.test(value)) continue;
+          let els = [];
+          try {
+            els = d.querySelectorAll(rule.selectorText);
+          } catch {}
+          for (const el of els) add(el, prop, value);
+        }
+      }
+    };
+    for (const sheet of d.styleSheets) {
+      try {
+        walk(sheet.cssRules);
+      } catch {}
+    }
+    for (const el of d.querySelectorAll('[style*="vh"]')) for (const prop of props) add(el, prop, el.style.getPropertyValue(prop));
+    return found;
+  };
   const hookOn = (cell) => {
     try {
       return !!cell?.docState && cell.frame.contentWindow?.document === cell.docState.doc && !!cell.frame.contentWindow.__writeBlock;
@@ -494,35 +645,7 @@
     return cells.find((cell) => cell.size === index) ?? null;
   };
 
-  const ctx = (size) => {
-    const cell = cellOf(size);
-    const docState = cell?.docState;
-    if (!docState) throw new Error('hook lost');
-    const d = docState.doc;
-    const w = d.defaultView;
-    if (!w) throw new Error('hook lost');
-    const { device, W, H, screenH, lvh, landscape } = dimsOf(cell.size);
-    const frameMode = frames[sel.frame];
-    const alive = () => {
-      if (!hookOn(cell) || cell.frame.contentWindow.document !== d) throw new Error('hook lost');
-    };
-    const visible = (el) => el.getClientRects().length > 0 && w.getComputedStyle(el).visibility !== 'hidden';
-    const find = (selector, o = {}) =>
-      [...d.querySelectorAll(selector)].find(
-        (el) =>
-          (o.hidden || visible(el)) &&
-          (o.text == null || el.textContent.trim() === o.text) &&
-          (!o.within || el.closest(o.within)) &&
-          (!o.notWithin || !el.closest(o.notWithin)),
-      ) ?? null;
-    const waitFor = async (selector, o = {}) => {
-      const end = Date.now() + (o.timeout ?? 10000);
-      for (;;) {
-        const el = find(selector, o);
-        if (el || Date.now() > end) return el;
-        await sleep(100);
-      }
-    };
+  const pageActions = (w, waitFor, alive) => {
     const quiet = async ({ idle = 500, timeout = 15000 } = {}) => {
       const end = Date.now() + timeout;
       let last = -1;
@@ -553,103 +676,129 @@
       if (el && el.getAttribute('aria-selected') !== 'true') await click(el);
       return el;
     };
-    const rect = (el) => {
-      const r = el.getBoundingClientRect();
-      return { l: R(r.left), t: R(r.top), r: R(r.right), b: R(r.bottom), w: R(r.width), h: R(r.height) };
-    };
-    const clipOf = (el) => {
-      const view = { l: 0, t: 0, r: d.documentElement.clientWidth, b: d.documentElement.clientHeight };
-      let mode = w.getComputedStyle(el).position;
-      for (let p = el.parentElement; p && p !== d.body && p !== d.documentElement; p = p.parentElement) {
-        const cs = w.getComputedStyle(p);
-        const transformed = cs.transform !== 'none' || cs.filter !== 'none' || cs.perspective !== 'none' || /paint|layout|strict|content/.test(cs.contain);
-        const containing = mode === 'fixed' ? transformed : mode === 'absolute' ? cs.position !== 'static' || transformed : true;
-        if (!containing) continue;
-        const pr = p.getBoundingClientRect();
-        if (cs.overflowX !== 'visible') {
-          view.l = Math.max(view.l, pr.left + p.clientLeft);
-          view.r = Math.min(view.r, pr.left + p.clientLeft + p.clientWidth);
-        }
-        if (cs.overflowY !== 'visible') {
-          view.t = Math.max(view.t, pr.top + p.clientTop);
-          view.b = Math.min(view.b, pr.top + p.clientTop + p.clientHeight);
-        }
-        mode = cs.position;
+    return { quiet, click, tab };
+  };
+  const rectOf = (el) => {
+    const r = el.getBoundingClientRect();
+    return { l: R(r.left), t: R(r.top), r: R(r.right), b: R(r.bottom), w: R(r.width), h: R(r.height) };
+  };
+  const clipIn = (d, w, el) => {
+    const view = { l: 0, t: 0, r: d.documentElement.clientWidth, b: d.documentElement.clientHeight };
+    let mode = w.getComputedStyle(el).position;
+    for (let p = el.parentElement; p && p !== d.body && p !== d.documentElement; p = p.parentElement) {
+      const cs = w.getComputedStyle(p);
+      const transformed =
+        cs.transform !== 'none' || cs.filter !== 'none' || cs.perspective !== 'none' || /paint|layout|strict|content/.test(cs.contain);
+      const containing = mode === 'fixed' ? transformed : mode === 'absolute' ? cs.position !== 'static' || transformed : true;
+      if (!containing) continue;
+      const pr = p.getBoundingClientRect();
+      if (cs.overflowX !== 'visible') {
+        view.l = Math.max(view.l, pr.left + p.clientLeft);
+        view.r = Math.min(view.r, pr.left + p.clientLeft + p.clientWidth);
       }
-      return { l: R(view.l), t: R(view.t), r: R(view.r), b: R(view.b) };
-    };
-    const cut = (el) => {
-      const r = el.getBoundingClientRect();
-      const c = clipOf(el);
-      return { l: Math.max(0, R(c.l - r.left)), r: Math.max(0, R(r.right - c.r)), t: Math.max(0, R(c.t - r.top)), b: Math.max(0, R(r.bottom - c.b)) };
-    };
-    const textRect = (el) => {
-      const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      let box = null;
-      for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-        if (!n.textContent.trim()) continue;
-        const range = d.createRange();
-        range.selectNodeContents(n);
-        const r = range.getBoundingClientRect();
-        box = box
-          ? { l: Math.min(box.l, r.left), t: Math.min(box.t, r.top), r: Math.max(box.r, r.right), b: Math.max(box.b, r.bottom) }
-          : { l: r.left, t: r.top, r: r.right, b: r.bottom };
+      if (cs.overflowY !== 'visible') {
+        view.t = Math.max(view.t, pr.top + p.clientTop);
+        view.b = Math.min(view.b, pr.top + p.clientTop + p.clientHeight);
       }
-      return box && { l: R(box.l), t: R(box.t), r: R(box.r), b: R(box.b) };
+      mode = cs.position;
+    }
+    return { l: R(view.l), t: R(view.t), r: R(view.r), b: R(view.b) };
+  };
+  const cutIn = (d, w, el) => {
+    const r = el.getBoundingClientRect();
+    const c = clipIn(d, w, el);
+    return {
+      l: Math.max(0, R(c.l - r.left)),
+      r: Math.max(0, R(r.right - c.r)),
+      t: Math.max(0, R(c.t - r.top)),
+      b: Math.max(0, R(r.bottom - c.b)),
     };
-    const layout = () => {
-      if (!cfg.layoutPattern) return [];
-      const pattern = new RegExp(cfg.layoutPattern);
-      const names = new Set();
-      for (const el of [...d.querySelectorAll('body *')].slice(0, 4000)) {
-        const name = el.__vueParentComponent?.type?.__name ?? el.__vue__?.$options?.name;
-        if (name && pattern.test(name)) names.add(name);
-      }
-      return [...names].sort();
+  };
+  const textRectIn = (d, el) => {
+    const walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let box = null;
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (!n.textContent.trim()) continue;
+      const range = d.createRange();
+      range.selectNodeContents(n);
+      const r = range.getBoundingClientRect();
+      box = box
+        ? { l: Math.min(box.l, r.left), t: Math.min(box.t, r.top), r: Math.max(box.r, r.right), b: Math.max(box.b, r.bottom) }
+        : { l: r.left, t: r.top, r: r.right, b: r.bottom };
+    }
+    return box && { l: R(box.l), t: R(box.t), r: R(box.r), b: R(box.b) };
+  };
+  const layoutIn = (d) => {
+    if (!cfg.layoutPattern) return [];
+    const pattern = new RegExp(cfg.layoutPattern);
+    const names = new Set();
+    for (const el of [...d.querySelectorAll('body *')].slice(0, 4000)) {
+      const name = el.__vueParentComponent?.type?.__name ?? el.__vue__?.$options?.name;
+      if (name && pattern.test(name)) names.add(name);
+    }
+    return [...names].sort();
+  };
+  const vhRiskIn = (d, visible, lvh, limit) =>
+    vhScan(d, visible, lvh, limit, (el, prop, value, grows, frameH) => {
+      const r = rectOf(el);
+      return {
+        tag: el.tagName.toLowerCase(),
+        cls: String(el.className).slice(0, 80),
+        prop,
+        value,
+        rect: r,
+        grows,
+        overflowOnPhone: Math.max(0, r.b + grows - frameH),
+      };
+    });
+  const ctx = (size) => {
+    const cell = cellOf(size);
+    const docState = cell?.docState;
+    if (!docState) throw new Error('hook lost');
+    const d = docState.doc;
+    const w = d.defaultView;
+    if (!w) throw new Error('hook lost');
+    const { device, W, H, screenH, lvh, landscape } = dimsOf(cell.size);
+    const frameMode = frames[sel.frame];
+    const alive = () => {
+      if (!hookOn(cell) || cell.frame.contentWindow.document !== d) throw new Error('hook lost');
     };
+    const { visible, find, waitUntil } = pageTools(d, w, sleep);
+    const waitFor = async (selector, o = {}) => waitUntil(selector, o, Date.now() + (o.timeout ?? 10000));
+    const { quiet, click, tab } = pageActions(w, waitFor, alive);
+    const rect = rectOf;
+    const clipOf = (el) => clipIn(d, w, el);
+    const cut = (el) => cutIn(d, w, el);
+    const textRect = (el) => textRectIn(d, el);
+    const layout = () => layoutIn(d);
     const hScroll = () => d.documentElement.scrollWidth - d.documentElement.clientWidth;
-    const vhRisk = ({ limit = 30 } = {}) => {
-      const frameH = d.documentElement.clientHeight;
-      const unit = /(-?[\d.]+)l?vh\b/;
-      const props = ['height', 'max-height', 'min-height'];
-      const found = [];
-      const seen = new Set();
-      const add = (el, prop, value) => {
-        if (found.length >= limit || seen.has(el) || !value || !visible(el)) return;
-        const m = value.match(unit);
-        if (!m) return;
-        seen.add(el);
-        const grows = R((Number(m[1]) * (lvh - frameH)) / 100);
-        const r = rect(el);
-        found.push({ tag: el.tagName.toLowerCase(), cls: String(el.className).slice(0, 80), prop, value, rect: r, grows, overflowOnPhone: Math.max(0, r.b + grows - frameH) });
-      };
-      const walk = (rules) => {
-        for (const rule of rules) {
-          if (rule.cssRules && !rule.selectorText) {
-            walk(rule.cssRules);
-            continue;
-          }
-          if (!rule.selectorText || !rule.style) continue;
-          for (const prop of props) {
-            const value = rule.style.getPropertyValue(prop);
-            if (!value || !unit.test(value)) continue;
-            let els = [];
-            try {
-              els = d.querySelectorAll(rule.selectorText);
-            } catch {}
-            for (const el of els) add(el, prop, value);
-          }
-        }
-      };
-      for (const sheet of d.styleSheets) {
-        try {
-          walk(sheet.cssRules);
-        } catch {}
-      }
-      for (const el of d.querySelectorAll('[style*="vh"]')) for (const prop of props) add(el, prop, el.style.getPropertyValue(prop));
-      return found;
+    const vhRisk = ({ limit = 30 } = {}) => vhRiskIn(d, visible, lvh, limit);
+    return {
+      d,
+      w,
+      device,
+      W,
+      H,
+      screenH,
+      lvh,
+      landscape,
+      frame: frameMode,
+      sleep,
+      alive,
+      visible,
+      find,
+      waitFor,
+      quiet,
+      click,
+      tab,
+      rect,
+      clipOf,
+      cut,
+      textRect,
+      layout,
+      hScroll,
+      vhRisk,
     };
-    return { d, w, device, W, H, screenH, lvh, landscape, frame: frameMode, sleep, alive, visible, find, waitFor, quiet, click, tab, rect, clipOf, cut, textRect, layout, hScroll, vhRisk };
   };
 
   const keyOf = {
@@ -684,7 +833,8 @@
       .find((i) => i >= 0);
     sel[kind] = picked ?? (kind === 'size' ? Math.max(0, resolve('size', '390x844')) : 0);
   }
-  const pickSizes = (value) => (Array.isArray(value) ? [...new Set(value.map((item) => resolve('size', item)).filter((i) => i >= 0))].sort((a, b) => a - b) : []);
+  const pickSizes = (value) =>
+    Array.isArray(value) ? [...new Set(value.map((item) => resolve('size', item)).filter((i) => i >= 0))].sort((a, b) => a - b) : [];
   sel.sizes =
     byPriority('sizes')
       .map(pickSizes)
@@ -700,13 +850,17 @@
         .filter(([i, percent]) => i >= 0 && percent >= 10 && percent <= 200),
     );
   sel.frameZoom = pickZooms(byPriority('frameZoom').find((value) => value && typeof value === 'object'));
-  sel.focus = byPriority('focus').map((value) => resolve('size', value)).find((i) => i >= 0) ?? null;
+  sel.focus =
+    byPriority('focus')
+      .map((value) => resolve('size', value))
+      .find((i) => i >= 0) ?? null;
   const syncKinds = ['scroll', 'url', 'act'];
-  const pickSync = (value, base = {}) => Object.fromEntries(syncKinds.map((kind) => [kind, value && kind in value ? !!value[kind] : !!base[kind]]));
+  const pickSync = (value, base = {}) =>
+    Object.fromEntries(syncKinds.map((kind) => [kind, value && kind in value ? !!value[kind] : !!base[kind]]));
   sel.sync = pickSync(byPriority('sync').find((value) => value && typeof value === 'object'));
   const dimsOf = (size) => dims(size, frames[sel.frame], sel.rotated.includes(size));
   const isGrid = () => views[sel.view] === 'grid';
-  const focused = () => (isGrid() && sel.focus != null ? cells.find((cell) => cell.size === sel.focus) ?? null : null);
+  const focused = () => (isGrid() && sel.focus != null ? (cells.find((cell) => cell.size === sel.focus) ?? null) : null);
   if (isGrid() && !sel.sizes.includes(sel.size)) sel.size = sel.sizes[0];
   const selection = () => ({
     size: keyOf.size(sizes[sel.size]),
@@ -779,7 +933,14 @@
       note: main?.note ?? '',
       installs,
       lateInstalls,
-      ...(isGrid() ? { focus: focused() ? keyOf.size(sizes[sel.focus]) : null, sync: { ...sel.sync, reason: sync.reason }, cells: cells.map(cellState), share: shareState() } : {}),
+      ...(isGrid()
+        ? {
+            focus: focused() ? keyOf.size(sizes[sel.focus]) : null,
+            sync: { ...sel.sync, reason: sync.reason },
+            cells: cells.map(cellState),
+            share: shareState(),
+          }
+        : {}),
     };
   };
 
@@ -789,11 +950,17 @@
     if (text != null) node.textContent = text;
     return node;
   };
-  const root = el('div', 'position:fixed;inset:0;z-index:2147483646;background:#dfe3ea;display:flex;flex-direction:column;font:12px/1.3 system-ui,sans-serif;color:#1b1f24');
+  const root = el(
+    'div',
+    'position:fixed;inset:0;z-index:2147483646;background:#dfe3ea;display:flex;flex-direction:column;font:12px/1.3 system-ui,sans-serif;color:#1b1f24',
+  );
   const bar = el('div', 'display:flex;flex-wrap:wrap;gap:4px;padding:6px;background:#1b1f24;align-items:center');
   const stage = el('div', 'flex:1;min-height:0;overflow:hidden;padding:8px;display:flex;flex-direction:column;align-items:center;gap:4px');
   const head = el('div', 'font-weight:600;flex:none;text-align:center');
-  const board = el('div', 'flex:1;min-height:0;align-self:stretch;overflow:auto;display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:8px');
+  const board = el(
+    'div',
+    'flex:1;min-height:0;align-self:stretch;overflow:auto;display:flex;flex-wrap:wrap;justify-content:center;align-content:flex-start;gap:8px',
+  );
   stage.append(head, board);
   root.append(bar, stage);
   document.body.appendChild(root);
@@ -812,24 +979,53 @@
     const next = sel.sizes.includes(i) ? sel.sizes.filter((size) => size !== i) : [...sel.sizes, i];
     return next.length ? next : sel.sizes;
   };
-  const sizeButtons = sizes.map(([device, W, H], i) => button(`${W}×${H}`, device, () => api.select(isGrid() ? { sizes: toggled(i) } : { size: i })));
-  const gridButton = button('▦ Grid', 'Show every selected size at once; the frames share one set of API answers and one WebSocket', () => api.select({ view: isGrid() ? 'single' : 'grid' }));
+  const sizeButtons = sizes.map(([device, W, H], i) =>
+    button(`${W}×${H}`, device, () => api.select(isGrid() ? { sizes: toggled(i) } : { size: i })),
+  );
+  const gridButton = button('▦ Grid', 'Show every selected size at once; the frames share one set of API answers and one WebSocket', () =>
+    api.select({ view: isGrid() ? 'single' : 'grid' }),
+  );
   const zoomButton = button('Zoom', 'Grid zoom: fit, 50%, 75%, 100%', () => api.select({ zoom: zooms[(sel.zoom + 1) % zooms.length] }));
   const syncButtons = [
-    button('⇅ Scroll', 'Scroll every frame with the one you scroll: the same element at the top, else the same share of the page', () => api.select({ sync: { scroll: !sel.sync.scroll } })),
-    button('↪ URL', 'When the frame you use moves to another URL, move every frame there', () => api.select({ sync: { url: !sel.sync.url } })),
-    button('☝ Actions', 'Replay your clicks, typed values, Enter and Esc in every frame (writes stay blocked; off when a frame loses its write block)', () => api.select({ sync: { act: !sel.sync.act } })),
+    button('⇅ Scroll', 'Scroll every frame with the one you scroll: the same element at the top, else the same share of the page', () =>
+      api.select({ sync: { scroll: !sel.sync.scroll } }),
+    ),
+    button('↪ URL', 'When the frame you use moves to another URL, move every frame there', () =>
+      api.select({ sync: { url: !sel.sync.url } }),
+    ),
+    button(
+      '☝ Actions',
+      'Replay your clicks, typed values, Enter and Esc in every frame (writes stay blocked; off when a frame loses its write block)',
+      () => api.select({ sync: { act: !sel.sync.act } }),
+    ),
   ];
   const syncSeparator = separator();
   const pageButtons = pages.map((page, i) => button(page.name, page.path, () => api.select({ page: i })));
   const scenarioButtons = scenarios.map((scenario, i) => button(scenario.name, scenario.name, () => api.select({ scenario: i })));
   const frameButtons = [
-    button('Browser bars', 'Frame = visible web area with the browser bars shown (estimated per device)', () => api.select({ frame: 'bars' })),
+    button('Browser bars', 'Frame = visible web area with the browser bars shown (estimated per device)', () =>
+      api.select({ frame: 'bars' }),
+    ),
     button('Full screen', 'Frame = whole device screen, no browser bars', () => api.select({ frame: 'screen' })),
   ];
   const rerunButton = button('↻ Rerun', 'Run the scenario again on the current page without reloading', () => api.rerun());
-  const reloadButton = button('⟳ Reload page', 'Reload the frames with fresh API answers (needed after a code change: HMR is off inside them)', () => api.reload());
-  bar.append(el('span', 'color:#fff;font-weight:700;margin-right:6px', label), ...sizeButtons, gridButton, zoomButton, syncSeparator, ...syncButtons, separator(), ...frameButtons, separator(), ...pageButtons);
+  const reloadButton = button(
+    '⟳ Reload page',
+    'Reload the frames with fresh API answers (needed after a code change: HMR is off inside them)',
+    () => api.reload(),
+  );
+  bar.append(
+    el('span', 'color:#fff;font-weight:700;margin-right:6px', label),
+    ...sizeButtons,
+    gridButton,
+    zoomButton,
+    syncSeparator,
+    ...syncButtons,
+    separator(),
+    ...frameButtons,
+    separator(),
+    ...pageButtons,
+  );
   if (scenarios.length) bar.append(separator(), ...scenarioButtons, separator(), rerunButton);
   bar.append(reloadButton, status);
 
@@ -839,7 +1035,8 @@
       node.style.background = on ? '#4c8bf5' : '#e8eaed';
       node.style.color = on ? '#fff' : '#1b1f24';
     });
-  const statusOf = (cell) => (hookOn(cell) ? (cell.docState.late ? 'late' : 'on') : !cell.started ? 'idle' : cell.docState ? 'lost' : 'loading');
+  const statusOf = (cell) =>
+    hookOn(cell) ? (cell.docState.late ? 'late' : 'on') : !cell.started ? 'idle' : cell.docState ? 'lost' : 'loading';
   const fit = (list, tagHeight) => {
     const fits = (scale) => {
       let x = 0;
@@ -880,8 +1077,7 @@
       .filter(Boolean)
       .join(' · ');
   };
-  const paint = () => {
-    const grid = isGrid();
+  const paintStatus = () => {
     const all = cells.map(statusOf);
     const worst = ['lost', 'late', 'loading', 'idle', 'on'].find((kind) => all.includes(kind)) ?? 'lost';
     const loading = ['… LOADING', '#5f6368'];
@@ -894,6 +1090,8 @@
     }[worst];
     status.textContent = text;
     status.style.background = color;
+  };
+  const paintBar = (grid) => {
     highlight(sizeButtons, (i) => (grid ? sel.sizes.includes(i) : i === sel.size));
     highlight(pageButtons, (i) => i === sel.page);
     highlight(scenarioButtons, (i) => i === sel.scenario);
@@ -904,45 +1102,54 @@
     highlight(syncButtons, (i) => sel.sync[syncKinds[i]]);
     for (const node of [syncSeparator, ...syncButtons]) node.style.display = grid ? '' : 'none';
     for (const node of [zoomButton, rerunButton, reloadButton]) node.style.background = '#e8eaed';
-    if (!cells.length) return;
-    const alone = focused();
-    const list = cells.map((cell) => ({ cell, ...dimsOf(cell.size) }));
-    const shown = list.filter(({ cell }) => !alone || cell === alone);
-    const fitted = shown.filter(({ cell }) => !sel.frameZoom.has(cell.size));
-    const scale = grid && zooms[sel.zoom] !== 'fit' && !alone ? Number(zooms[sel.zoom]) / 100 : fitted.length ? fit(fitted, 18) : 1;
-    for (const { cell, device, W, H, landscape } of list) {
-      const lost = statusOf(cell) === 'lost';
-      const own = sel.frameZoom.get(cell.size);
-      const s = own ? own / 100 : scale;
-      cell.scale = s;
-      cell.shown = !alone || cell === alone;
-      Object.assign(cell.box.style, cell.shown ? { position: '', visibility: '', left: '' } : { position: 'absolute', visibility: 'hidden', left: '-100000px' });
-      cell.zoomText.textContent = `${R(s * 100)}%`;
-      cell.zoomText.style.background = own ? '#4c8bf5' : '#e8eaed';
-      cell.zoomText.style.color = own ? '#fff' : '#1b1f24';
-      cell.alone.style.display = grid ? '' : 'none';
-      cell.alone.textContent = cell === alone ? '✕' : '⤢';
-      cell.alone.style.background = cell === alone ? '#4c8bf5' : '#e8eaed';
-      cell.alone.style.color = cell === alone ? '#fff' : '#1b1f24';
-      cell.shield.style.display = hookOn(cell) ? 'none' : 'block';
-      cell.wrap.style.width = `${Math.floor(W * s)}px`;
-      cell.wrap.style.height = `${Math.floor(H * s)}px`;
-      cell.frame.style.transform = `scale(${s})`;
-      cell.frame.style.width = `${W}px`;
-      cell.frame.style.height = `${H}px`;
-      cell.tag.style.width = `${Math.floor(W * s)}px`;
-      cell.turn.textContent = W * s >= 240 ? '⟳ Landscape' : '⟳';
-      cell.turn.style.background = landscape ? '#4c8bf5' : '#e8eaed';
-      cell.turn.style.color = landscape ? '#fff' : '#1b1f24';
-      cell.text.style.color = lost ? '#b00020' : '';
-      cell.text.textContent = grid ? `${W}×${H} ${device}${lost ? ' — HOOK LOST' : ''}${cell.note ? ` — ${cell.note}` : ''}${cell.syncNote ? ` — ${cell.syncNote}` : ''}` : '';
-      cell.text.title = cell.text.textContent;
-    }
+  };
+  const paintCell = ({ cell, device, W, H, landscape }, { grid, alone, scale }) => {
+    const lost = statusOf(cell) === 'lost';
+    const own = sel.frameZoom.get(cell.size);
+    const s = own ? own / 100 : scale;
+    cell.scale = s;
+    cell.shown = !alone || cell === alone;
+    Object.assign(
+      cell.box.style,
+      cell.shown ? { position: '', visibility: '', left: '' } : { position: 'absolute', visibility: 'hidden', left: '-100000px' },
+    );
+    cell.zoomText.textContent = `${R(s * 100)}%`;
+    cell.zoomText.style.background = own ? '#4c8bf5' : '#e8eaed';
+    cell.zoomText.style.color = own ? '#fff' : '#1b1f24';
+    cell.alone.style.display = grid ? '' : 'none';
+    cell.alone.textContent = cell === alone ? '✕' : '⤢';
+    cell.alone.style.background = cell === alone ? '#4c8bf5' : '#e8eaed';
+    cell.alone.style.color = cell === alone ? '#fff' : '#1b1f24';
+    cell.shield.style.display = hookOn(cell) ? 'none' : 'block';
+    cell.wrap.style.width = `${Math.floor(W * s)}px`;
+    cell.wrap.style.height = `${Math.floor(H * s)}px`;
+    cell.frame.style.transform = `scale(${s})`;
+    cell.frame.style.width = `${W}px`;
+    cell.frame.style.height = `${H}px`;
+    cell.tag.style.width = `${Math.floor(W * s)}px`;
+    cell.turn.textContent = W * s >= 240 ? '⟳ Landscape' : '⟳';
+    cell.turn.style.background = landscape ? '#4c8bf5' : '#e8eaed';
+    cell.turn.style.color = landscape ? '#fff' : '#1b1f24';
+    cell.text.style.color = lost ? '#b00020' : '';
+    cell.text.textContent = grid
+      ? `${W}×${H} ${device}${lost ? ' — HOOK LOST' : ''}${cell.note ? ` — ${cell.note}` : ''}${cell.syncNote ? ` — ${cell.syncNote}` : ''}`
+      : '';
+    cell.text.title = cell.text.textContent;
+  };
+  const headText = (list, { grid, alone, scale }) => {
     const main = list.find(({ cell }) => cell === primary());
     const frameText = frames[sel.frame] === 'bars' ? 'browser bars shown (estimated)' : 'full screen';
-    head.textContent = (
+    return (
       grid
-        ? [label, pages[sel.page]?.name, alone ? `1 of ${cells.length} sizes shown alone (✕ or Esc returns), ${frameText}` : `${cells.length} sizes, ${frameText}, at ${R(scale * 100)}%`, shareText(), sync.reason]
+        ? [
+            label,
+            pages[sel.page]?.name,
+            alone
+              ? `1 of ${cells.length} sizes shown alone (✕ or Esc returns), ${frameText}`
+              : `${cells.length} sizes, ${frameText}, at ${R(scale * 100)}%`,
+            shareText(),
+            sync.reason,
+          ]
         : [
             label,
             pages[sel.page]?.name,
@@ -952,6 +1159,20 @@
     )
       .filter(Boolean)
       .join(' — ');
+  };
+  const paint = () => {
+    const grid = isGrid();
+    paintStatus();
+    paintBar(grid);
+    if (!cells.length) return;
+    const alone = focused();
+    const list = cells.map((cell) => ({ cell, ...dimsOf(cell.size) }));
+    const shown = list.filter(({ cell }) => !alone || cell === alone);
+    const fitted = shown.filter(({ cell }) => !sel.frameZoom.has(cell.size));
+    const scale = grid && zooms[sel.zoom] !== 'fit' && !alone ? Number(zooms[sel.zoom]) / 100 : fitted.length ? fit(fitted, 18) : 1;
+    const view = { grid, alone, scale };
+    for (const item of list) paintCell(item, view);
+    head.textContent = headText(list, view);
   };
 
   const runScenario = async (my, cell) => {
@@ -991,9 +1212,13 @@
     };
     small(cell.turn);
     cell.zoomOut = small(button('−', 'Make this frame smaller', () => api.zoomFrame(size, '-')));
-    cell.zoomText = small(button('', 'This frame’s zoom; blue = set by hand, click to follow the grid zoom again', () => api.zoomFrame(size, null)));
+    cell.zoomText = small(
+      button('', 'This frame’s zoom; blue = set by hand, click to follow the grid zoom again', () => api.zoomFrame(size, null)),
+    );
     cell.zoomIn = small(button('+', 'Make this frame larger', () => api.zoomFrame(size, '+')));
-    cell.alone = small(button('⤢', 'Show only this frame, as large as fits (✕ or Esc returns to the grid); the page stays loaded', () => api.focus(size)));
+    cell.alone = small(
+      button('⤢', 'Show only this frame, as large as fits (✕ or Esc returns to the grid); the page stays loaded', () => api.focus(size)),
+    );
     cell.text = el('span', 'overflow:hidden;text-overflow:ellipsis');
     cell.tag.append(cell.turn, cell.zoomOut, cell.zoomText, cell.zoomIn, cell.alone, cell.text);
     cell.wrap = el('div', 'position:relative;overflow:hidden;outline:1px solid #8a93a0;background:#fff');
@@ -1064,14 +1289,37 @@
   const actionable =
     'button, a[href], input, select, textarea, label, summary, [role="button"], [role="tab"], [role="link"], [role="option"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"], .v-field, .v-list-item, [tabindex]:not([tabindex="-1"])';
   const scrollControls = cfg.syncScrollControls ?? '.v-slide-group__next, .v-slide-group__prev';
-  const valueTypes = new Set(['text', 'search', 'email', 'tel', 'url', 'number', 'password', 'date', 'datetime-local', 'month', 'time', 'week']);
+  const valueTypes = new Set([
+    'text',
+    'search',
+    'email',
+    'tel',
+    'url',
+    'number',
+    'password',
+    'date',
+    'datetime-local',
+    'month',
+    'time',
+    'week',
+  ]);
   const holdsValue = (el) => /^(TEXTAREA|SELECT)$/.test(el.tagName) || (el.tagName === 'INPUT' && valueTypes.has(el.type));
-  const clean = (text) => String(text ?? '').replace(/\s+/g, ' ').trim();
+  const clean = (text) =>
+    String(text ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
   const shown = (w, el) => el.getClientRects().length > 0 && w.getComputedStyle(el).visibility !== 'hidden';
   const nameOf = (el) =>
     /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)
-      ? clean(el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.closest('.v-input, .v-field')?.querySelector('label')?.textContent || el.placeholder || el.name)
-      : clean(el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent.slice(0, 400)).slice(0, 80) || clean(el.getAttribute('title') || el.getAttribute('href'));
+      ? clean(
+          el.getAttribute('aria-label') ||
+            el.labels?.[0]?.textContent ||
+            el.closest('.v-input, .v-field')?.querySelector('label')?.textContent ||
+            el.placeholder ||
+            el.name,
+        )
+      : clean(el.getAttribute('aria-label') || el.getAttribute('alt') || el.textContent.slice(0, 400)).slice(0, 80) ||
+        clean(el.getAttribute('title') || el.getAttribute('href'));
   const kindOf = (el) => {
     const role = el.getAttribute('role');
     const tag = el.tagName.toLowerCase();
@@ -1079,7 +1327,12 @@
   };
   const peersOf = (w, key, scoped = true) =>
     [...w.document.querySelectorAll(key.sel)].filter(
-      (el) => (key.type == null || el.type === key.type) && (key.children == null || el.childElementCount === key.children) && nameOf(el) === key.name && (!scoped || !!el.closest(overlayScope) === key.overlay) && shown(w, el),
+      (el) =>
+        (key.type == null || el.type === key.type) &&
+        (key.children == null || el.childElementCount === key.children) &&
+        nameOf(el) === key.name &&
+        (!scoped || !!el.closest(overlayScope) === key.overlay) &&
+        shown(w, el),
     );
   const identify = (w, el, { shape = false } = {}) => {
     const key = { ...kindOf(el), name: nameOf(el), overlay: !!el.closest(overlayScope), children: shape ? el.childElementCount : null };
@@ -1112,11 +1365,13 @@
     }
   };
   const pinned = (w, el, stop = w.document.body) => {
-    for (let node = el; node && node !== stop; node = node.parentElement) if (/fixed|sticky/.test(w.getComputedStyle(node).position)) return true;
+    for (let node = el; node && node !== stop; node = node.parentElement)
+      if (/fixed|sticky/.test(w.getComputedStyle(node).position)) return true;
     return false;
   };
   const boxed = (w, el) => {
-    for (let node = el; node && node !== w.document.body; node = node.parentElement) if (node.scrollHeight > node.clientHeight && /(auto|scroll)/.test(w.getComputedStyle(node).overflowY)) return true;
+    for (let node = el; node && node !== w.document.body; node = node.parentElement)
+      if (node.scrollHeight > node.clientHeight && /(auto|scroll)/.test(w.getComputedStyle(node).overflowY)) return true;
     return false;
   };
   const anchorOf = (w) => {
@@ -1153,10 +1408,22 @@
       } catch {}
     }
   };
-  const areaList = [].concat(cfg.syncScrollAreas ?? ['.v-navigation-drawer__content', '.v-table__wrapper', '.v-slide-group__container', '.v-overlay--active .v-card-text', '.v-overlay--active .v-list', '[data-sync-scroll]']);
+  const areaList = [].concat(
+    cfg.syncScrollAreas ?? [
+      '.v-navigation-drawer__content',
+      '.v-table__wrapper',
+      '.v-slide-group__container',
+      '.v-overlay--active .v-card-text',
+      '.v-overlay--active .v-list',
+      '[data-sync-scroll]',
+    ],
+  );
   const overflows = (w, el) => {
     const style = w.getComputedStyle(el);
-    return (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) || (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth);
+    return (
+      (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) ||
+      (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth)
+    );
   };
   const areaSelector = (w, el) =>
     areaList.find((selector) => el.matches(selector)) ??
@@ -1165,7 +1432,10 @@
         .filter((name) => !/\d|--/.test(name))
         .map((name) => `.${w.CSS.escape(name)}`)
         .join('');
-  const areaPeers = (w, key) => [...w.document.querySelectorAll(key.sel)].filter((el) => !!el.closest(overlayScope) === key.overlay && shown(w, el) && overflows(w, el));
+  const areaPeers = (w, key) =>
+    [...w.document.querySelectorAll(key.sel)].filter(
+      (el) => !!el.closest(overlayScope) === key.overlay && shown(w, el) && overflows(w, el),
+    );
   const areaKey = (w, el) => {
     const key = { sel: areaSelector(w, el), overlay: !!el.closest(overlayScope) };
     const at = areaPeers(w, key).indexOf(el);
@@ -1200,7 +1470,11 @@
     const key = areaKey(lw, area);
     const plans = axes
       .filter((axis) => area[axis.size] > area[axis.view])
-      .map((axis) => ({ axis, share: area[axis.pos] / (area[axis.size] - area[axis.view]), anchor: area[axis.pos] > 0 ? innerAnchor(lw, area, axis) : null }));
+      .map((axis) => ({
+        axis,
+        share: area[axis.pos] / (area[axis.size] - area[axis.view]),
+        anchor: area[axis.pos] > 0 ? innerAnchor(lw, area, axis) : null,
+      }));
     for (const cell of followers(leader)) {
       try {
         const w = cell.frame.contentWindow;
@@ -1211,7 +1485,9 @@
         for (const { axis, share, anchor } of plans) {
           const room = twin[axis.size] - twin[axis.view];
           const match = anchor && innerPeers(w, anchor.key, twin)[anchor.key.nth];
-          const wanted = match ? twin[axis.pos] + match.getBoundingClientRect()[axis.edge] - twin.getBoundingClientRect()[axis.edge] - anchor.at : share * room;
+          const wanted = match
+            ? twin[axis.pos] + match.getBoundingClientRect()[axis.edge] - twin.getBoundingClientRect()[axis.edge] - anchor.at
+            : share * room;
           to[axis.edge] = Math.max(0, Math.min(R(wanted), room));
         }
         twin.scrollTo({ ...to, behavior: 'instant' });
@@ -1262,7 +1538,15 @@
   };
   const press = (w, el, between) => {
     const r = el.getBoundingClientRect();
-    const at = { bubbles: true, cancelable: true, composed: true, view: w, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0 };
+    const at = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: w,
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+      button: 0,
+    };
     const pointer = { ...at, pointerId: 1, isPrimary: true, pointerType: 'mouse' };
     el.dispatchEvent(new w.PointerEvent('pointerdown', pointer));
     el.dispatchEvent(new w.MouseEvent('mousedown', at));
@@ -1322,14 +1606,21 @@
   const drop = (cell) => {
     const held = cell.syncFocus;
     cell.syncFocus = null;
-    if (held?.isConnected) fire(cell, held, [['blur', false], ['focusout', true]]);
+    if (held?.isConnected)
+      fire(cell, held, [
+        ['blur', false],
+        ['focusout', true],
+      ]);
   };
   const hold = (cell, el) => {
     if (cell.syncFocus === el) return;
     drop(cell);
     cell.syncFocus = el;
     cell.syncHeld = sync.held = (sync.held ?? 0) + 1;
-    fire(cell, el, [['focus', false], ['focusin', true]]);
+    fire(cell, el, [
+      ['focus', false],
+      ['focusin', true],
+    ]);
   };
   const releaseAll = (upTo = Infinity) => cells.forEach((cell) => (cell.syncHeld ?? 0) <= upTo && drop(cell));
   const led = (cell) => isGrid() && sel.sync.act && !!sync.owner && sync.owner !== cell && cells.includes(sync.owner) && hookOn(sync.owner);
@@ -1367,37 +1658,50 @@
     const box = el.getBoundingClientRect();
     const side = el.offsetWidth - el.clientWidth - el.clientLeft - parseFloat(style.borderRightWidth);
     const foot = el.offsetHeight - el.clientHeight - el.clientTop - parseFloat(style.borderBottomWidth);
-    return (side > 0 && event.clientX >= box.left + el.clientLeft + el.clientWidth) || (foot > 0 && event.clientY >= box.top + el.clientTop + el.clientHeight);
+    return (
+      (side > 0 && event.clientX >= box.left + el.clientLeft + el.clientWidth) ||
+      (foot > 0 && event.clientY >= box.top + el.clientTop + el.clientHeight)
+    );
   };
   const owning = (cell, within) => sync.owner === cell && Date.now() - sync.ownedAt <= within;
-  const replay = (leader, key, label, act, { wait = true, id = null, anyway = false, soft = false, quiet = false, first = null, busy = true, timeout = soft ? 0 : 2000 } = {}) => {
+  const replay = (
+    leader,
+    key,
+    label,
+    act,
+    { wait = true, id = null, anyway = false, soft = false, quiet = false, first = null, busy = true, timeout = soft ? 0 : 2000 } = {},
+  ) => {
     const gen = sync.gen;
     const live = () => gen === sync.gen && sel.sync.act;
     for (const cell of followers(leader)) {
       const job = { id, started: false, skip: false };
       if (id && cell.syncTail?.id === id && !cell.syncTail.started) cell.syncTail.skip = true;
       cell.syncTail = job;
-      queueOn(cell, async () => {
-        job.started = true;
-        if (job.skip || !live()) return;
-        if (first && sync.owner === leader && led(cell)) {
-          const twin = locate(cell.frame.contentWindow, first);
-          if (twin && cell.syncFocus !== twin) twin.focus({ preventScroll: true });
-        }
-        const target = key ? await locateSoon(cell, key, timeout) : null;
-        if (!live() || (soft && key && !target)) return;
-        const w = cell.frame.contentWindow;
-        if (!hookOn(cell)) cell.syncNote = `skipped (no write block): ${label}`;
-        else if (key && !target && !anyway) cell.syncNote = `missing: ${label}`;
-        else {
-          act(w, target);
-          if (quiet) return;
-          if (target) flash(w, target);
-          cell.syncNote = `☝ ${label}`;
-        }
-        paint();
-        if (wait) await settle(cell);
-      }, busy);
+      queueOn(
+        cell,
+        async () => {
+          job.started = true;
+          if (job.skip || !live()) return;
+          if (first && sync.owner === leader && led(cell)) {
+            const twin = locate(cell.frame.contentWindow, first);
+            if (twin && cell.syncFocus !== twin) twin.focus({ preventScroll: true });
+          }
+          const target = key ? await locateSoon(cell, key, timeout) : null;
+          if (!live() || (soft && key && !target)) return;
+          const w = cell.frame.contentWindow;
+          if (!hookOn(cell)) cell.syncNote = `skipped (no write block): ${label}`;
+          else if (key && !target && !anyway) cell.syncNote = `missing: ${label}`;
+          else {
+            act(w, target);
+            if (quiet) return;
+            if (target) flash(w, target);
+            cell.syncNote = `☝ ${label}`;
+          }
+          paint();
+          if (wait) await settle(cell);
+        },
+        busy,
+      );
     }
   };
   const chainOf = (el) => {
@@ -1407,13 +1711,26 @@
   };
   const point = (w, el, names, related, bubbles) => {
     try {
-      for (const [name, type] of names) el.dispatchEvent(new w[type](name, { bubbles, cancelable: bubbles, composed: true, relatedTarget: related, view: w }));
+      for (const [name, type] of names)
+        el.dispatchEvent(new w[type](name, { bubbles, cancelable: bubbles, composed: true, relatedTarget: related, view: w }));
     } catch {}
   };
-  const outNames = [['pointerout', 'PointerEvent'], ['mouseout', 'MouseEvent']];
-  const leaveNames = [['pointerleave', 'PointerEvent'], ['mouseleave', 'MouseEvent']];
-  const overNames = [['pointerover', 'PointerEvent'], ['mouseover', 'MouseEvent']];
-  const enterNames = [['pointerenter', 'PointerEvent'], ['mouseenter', 'MouseEvent']];
+  const outNames = [
+    ['pointerout', 'PointerEvent'],
+    ['mouseout', 'MouseEvent'],
+  ];
+  const leaveNames = [
+    ['pointerleave', 'PointerEvent'],
+    ['mouseleave', 'MouseEvent'],
+  ];
+  const overNames = [
+    ['pointerover', 'PointerEvent'],
+    ['mouseover', 'MouseEvent'],
+  ];
+  const enterNames = [
+    ['pointerenter', 'PointerEvent'],
+    ['mouseenter', 'MouseEvent'],
+  ];
   const hoverTo = (cell, next, real = false) => {
     const w = cell.frame.contentWindow;
     const prev = cell.syncHover?.isConnected ? cell.syncHover : null;
@@ -1429,7 +1746,8 @@
     point(w, next, overNames, prev, true);
     for (const node of to.reverse()) if (!from.includes(node)) point(w, node, enterNames, prev, false);
   };
-  const hoverable = 'button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [role="link"], [role="option"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"]';
+  const hoverable =
+    'button, a[href], input, select, textarea, summary, [role="button"], [role="tab"], [role="link"], [role="option"], [role="menuitem"], [role="checkbox"], [role="radio"], [role="switch"]';
   const hoverPath = (w, target) => {
     const steps = [];
     let node = target instanceof w.Element ? target : null;
@@ -1502,44 +1820,50 @@
           const router = routerOf(w.document);
           if (router) router.push(href).catch(() => {});
           else w.location.assign(href);
-          const open = (win) => [...win.document.querySelectorAll('.v-overlay--active, [role="dialog"]')].filter((el) => shown(win, el)).length;
+          const open = (win) =>
+            [...win.document.querySelectorAll('.v-overlay--active, [role="dialog"]')].filter((el) => shown(win, el)).length;
           for (let extra = open(w) - open(lw); extra > 0; extra--) {
             const into = w.document.activeElement ?? w.document.body;
-            into.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }));
+            into.dispatchEvent(
+              new w.KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true }),
+            );
           }
           paint();
         });
       }
     }, 0);
   };
-  const attachSync = (cell, cw) => {
-    const d = cw.document;
-    cell.syncFocus = cell.syncHover = cell.syncActive = cell.syncDown = null;
-    const on = (type, handler) => cw.addEventListener(type, handler, { capture: true, passive: type === 'scroll' || type === 'wheel' || type === 'touchstart' });
+  const watchLead = ({ cell, cw, on }) => {
     for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
       on(type, (event) => {
-        if (event.isTrusted) takeLead(cell, type === 'keydown' || (type === 'pointerdown' && event.pointerType !== 'touch' && !onScrollbar(cw, event)));
+        if (event.isTrusted)
+          takeLead(cell, type === 'keydown' || (type === 'pointerdown' && event.pointerType !== 'touch' && !onScrollbar(cw, event)));
       });
     }
     on('pointerdown', (event) => {
       if (event.isTrusted && event.pointerType === 'touch') cell.syncTouch = [event.clientX, event.clientY];
     });
     on('pointerup', (event) => {
-      if (event.isTrusted && event.pointerType === 'touch' && cell.syncTouch && Math.hypot(event.clientX - cell.syncTouch[0], event.clientY - cell.syncTouch[1]) < 12) takeLead(cell, true);
+      if (
+        event.isTrusted &&
+        event.pointerType === 'touch' &&
+        cell.syncTouch &&
+        Math.hypot(event.clientX - cell.syncTouch[0], event.clientY - cell.syncTouch[1]) < 12
+      )
+        takeLead(cell, true);
     });
-    const mirror = (source) => {
-      if (sync.owner !== cell || !isGrid() || !sel.sync.act || !(source instanceof cw.HTMLElement) || source === d.body) return;
-      replay(cell, identify(cw, source), '', (w, target) => d.activeElement === source && d.hasFocus() && target.focus({ preventScroll: true }), { wait: false, soft: true, quiet: true });
-    };
-    const finishDown = (down) => {
-      if (down.release != null) releaseAll(down.release);
-      if (down.focus) mirror(d.activeElement);
-    };
+  };
+  const watchPress = ({ cell, cw, d, on, finishDown }) => {
     on('pointerdown', (event) => {
       if (!event.isTrusted) return;
       if (sync.hoverNext) flushHover();
       const before = d.activeElement;
-      cell.syncDown = { before, key: d.hasFocus() && before instanceof cw.HTMLElement && before !== d.body ? identify(cw, before) : null, release: null, focus: false };
+      cell.syncDown = {
+        before,
+        key: d.hasFocus() && before instanceof cw.HTMLElement && before !== d.body ? identify(cw, before) : null,
+        release: null,
+        focus: false,
+      };
     });
     for (const type of ['pointerup', 'pointercancel']) {
       on(type, (event) => {
@@ -1552,12 +1876,16 @@
         }, 80);
       });
     }
+  };
+  const watchHover = ({ cell, on }) => {
     on('mouseover', (event) => {
       if (event.isTrusted && isGrid() && sel.sync.act) hoverSoon(cell, event.target);
     });
     on('mouseout', (event) => {
       if (event.isTrusted && !event.relatedTarget && isGrid() && sel.sync.act) hoverSoon(cell, null);
     });
+  };
+  const patchFocus = ({ cell, cw }) => {
     cell.syncBusy = Math.max(cell.syncBusy ?? 0, Date.now() + 3000);
     const proto = cw.HTMLElement.prototype;
     const nativeFocus = proto.focus;
@@ -1570,11 +1898,15 @@
       if (cell.syncFocus === this) return drop(cell);
       return nativeBlur.apply(this, args);
     };
+  };
+  const watchScroll = ({ cell, cw, d, on }) => {
     on('scroll', (event) => {
       if (!isGrid() || !sel.sync.scroll || !acting(cell)) return;
       if (event.target === d) followScroll(cell);
       else if (event.target instanceof cw.Element) followScroll(cell, event.target);
     });
+  };
+  const watchClick = ({ cell, cw, d, on, finishDown }) => {
     on('click', (event) => {
       if (!event.isTrusted) return;
       const down = cell.syncDown;
@@ -1610,6 +1942,8 @@
         { first: down?.key ?? null, ...(plain ? { anyway: true, timeout: 0 } : {}) },
       );
     });
+  };
+  const watchValues = ({ cell, cw, d, on }) => {
     for (const type of ['input', 'change']) {
       on(type, (event) => {
         const el = event.target;
@@ -1631,6 +1965,8 @@
         );
       });
     }
+  };
+  const watchFocus = ({ cell, on, mirror }) => {
     on('focusin', (event) => {
       if (!event.isTrusted) return;
       if (led(cell) && Date.now() <= (cell.syncBusy ?? 0)) {
@@ -1649,10 +1985,13 @@
       if (cell.syncDown) cell.syncDown.focus = true;
       else mirror(event.target);
     });
+  };
+  const watchBlur = ({ cell, d, on }) => {
     for (const type of ['blur', 'focusout']) {
       on(type, (event) => {
         if (!event.isTrusted) return;
-        if (sync.holding?.includes(cell) || (cell.syncFocus === event.target && sync.owner !== cell)) return event.stopImmediatePropagation();
+        if (sync.holding?.includes(cell) || (cell.syncFocus === event.target && sync.owner !== cell))
+          return event.stopImmediatePropagation();
         if (type !== 'focusout' || sync.owner !== cell) return;
         const left = event.target;
         const held = sync.held ?? 0;
@@ -1665,19 +2004,37 @@
         }, 0);
       });
     }
+  };
+  const watchKeys = ({ cell, cw, d, on }) => {
     on('keydown', (event) => {
       if (!event.isTrusted || !isGrid() || !sel.sync.act || !(event.key in keyCodes) || !actsAllowed()) return;
       const focus = d.activeElement && d.activeElement !== d.body ? d.activeElement : null;
       const key = focus ? identify(cw, focus) : null;
-      replay(cell, key, `${event.key}${key ? ` on ${key.label}` : ''}`, (w, target) => {
-        const held = cells.find((other) => other.frame.contentWindow === w)?.syncFocus;
-        const into = target ?? (held?.isConnected ? held : w.document.body);
-        const init = { key: event.key, code: event.code, keyCode: keyCodes[event.key], which: keyCodes[event.key], bubbles: true, cancelable: true };
-        const kept = into.dispatchEvent(new w.KeyboardEvent('keydown', init));
-        into.dispatchEvent(new w.KeyboardEvent('keyup', init));
-        if (kept && event.key === 'Enter' && into.tagName === 'INPUT' && into.form && !defaultButton(w, into.form)) into.form.requestSubmit?.();
-      }, { anyway: true });
+      replay(
+        cell,
+        key,
+        `${event.key}${key ? ` on ${key.label}` : ''}`,
+        (w, target) => {
+          const held = cells.find((other) => other.frame.contentWindow === w)?.syncFocus;
+          const into = target ?? (held?.isConnected ? held : w.document.body);
+          const init = {
+            key: event.key,
+            code: event.code,
+            keyCode: keyCodes[event.key],
+            which: keyCodes[event.key],
+            bubbles: true,
+            cancelable: true,
+          };
+          const kept = into.dispatchEvent(new w.KeyboardEvent('keydown', init));
+          into.dispatchEvent(new w.KeyboardEvent('keyup', init));
+          if (kept && event.key === 'Enter' && into.tagName === 'INPUT' && into.form && !defaultButton(w, into.form))
+            into.form.requestSubmit?.();
+        },
+        { anyway: true },
+      );
     });
+  };
+  const watchUrl = ({ cell, cw, on }) => {
     const moved = () => {
       const href = hrefOf(cw);
       const expected = cell.syncUrl;
@@ -1694,6 +2051,38 @@
       };
     }
     on('popstate', moved);
+  };
+  const attachSync = (cell, cw) => {
+    const d = cw.document;
+    cell.syncFocus = cell.syncHover = cell.syncActive = cell.syncDown = null;
+    const on = (type, handler) =>
+      cw.addEventListener(type, handler, { capture: true, passive: type === 'scroll' || type === 'wheel' || type === 'touchstart' });
+    const mirror = (source) => {
+      if (sync.owner !== cell || !isGrid() || !sel.sync.act || !(source instanceof cw.HTMLElement) || source === d.body) return;
+      replay(
+        cell,
+        identify(cw, source),
+        '',
+        (w, target) => d.activeElement === source && d.hasFocus() && target.focus({ preventScroll: true }),
+        { wait: false, soft: true, quiet: true },
+      );
+    };
+    const finishDown = (down) => {
+      if (down.release != null) releaseAll(down.release);
+      if (down.focus) mirror(d.activeElement);
+    };
+    const link = { cell, cw, d, on, mirror, finishDown };
+    watchLead(link);
+    watchPress(link);
+    watchHover(link);
+    patchFocus(link);
+    watchScroll(link);
+    watchClick(link);
+    watchValues(link);
+    watchFocus(link);
+    watchBlur(link);
+    watchKeys(link);
+    watchUrl(link);
   };
 
   const guardTimer = setInterval(() => cells.forEach(install), 4);
@@ -1772,10 +2161,13 @@
       if (index < 0) return state();
       const now = R((cell?.scale ?? 1) * 100);
       const percent =
-        value === '+' ? zoomSteps.find((step) => step > now) ?? zoomSteps.at(-1)
-        : value === '-' ? zoomSteps.findLast((step) => step < now) ?? zoomSteps[0]
-        : value == null ? null
-        : Number(String(value).replace('%', ''));
+        value === '+'
+          ? (zoomSteps.find((step) => step > now) ?? zoomSteps.at(-1))
+          : value === '-'
+            ? (zoomSteps.findLast((step) => step < now) ?? zoomSteps[0])
+            : value == null
+              ? null
+              : Number(String(value).replace('%', ''));
       if (percent == null) sel.frameZoom.delete(index);
       else if (percent >= 10 && percent <= 200) sel.frameZoom.set(index, percent);
       persist();
@@ -1820,5 +2212,10 @@
   window.__vpViewer = api;
 
   const first = await Promise.race([render({ fresh: true }), sleep(cfg.returnAfter ?? 30000).then(() => null)]);
-  return { installed: true, ...(first ?? state()), pages: pages.map((page) => page.name), scenarios: scenarios.map((scenario) => scenario.name) };
+  return {
+    installed: true,
+    ...(first ?? state()),
+    pages: pages.map((page) => page.name),
+    scenarios: scenarios.map((scenario) => scenario.name),
+  };
 })
