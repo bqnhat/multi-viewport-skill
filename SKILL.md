@@ -144,8 +144,10 @@ The grid opens with 5 of the 12 sizes, one per risk for Vuetify-style breakpoint
 button; `gridSizes` in the config, or `initial.sizes`, picks another opening set. A saved selection
 wins over the opening set, as for every other key. The frame of the selected size starts
 first; as soon as its hook is in, all the others load at the same time (`gridParallel` caps how
-many at once; default all). On a mid-sized Vue app 12 frames were ready in about 7 s; loading one
-after another took about 13 s for 7.
+many at once; default 4, since 12 Vite dev frames at once ran out of browser resources and left
+frames blank). A page button alone moves every loaded frame to that page with the app's Vue
+router, without reloading (about 1–2 s for 12 frames), and runs the page's tab and scenario; when a
+frame has no router or hook, the grid reloads every frame instead.
 
 The frames share their network traffic, so N frames do not load the server N times:
 
@@ -296,7 +298,7 @@ that page shows unstyled links and fallback fonts.
 
 | Call | Does |
 |---|---|
-| `select({ size: '320x568', frame: 'bars', page: 'Home', scenario: 'Dialog' })` | fresh iframe + page + scenario, resolves to `state()`; names or indexes, omitted keys stay |
+| `select({ size: '320x568', frame: 'bars', page: 'Home', scenario: 'Dialog' })` | fresh iframe + page + scenario, resolves to `state()`; names or indexes, omitted keys stay; `page` alone moves loaded frames with the Vue router instead of reloading them |
 | `select({ view: 'grid', sizes: ['375x667', '820x1180'], zoom: 'fit' })` | grid of those sizes (`view: 'single'` goes back); `size` picks the frame that loads first and that `ctx()` reads |
 | `state()` / `selection()` | current state (incl. `view`, `frame`, `frameSize`; `cells` and `share` in the grid) / current selection |
 | `rotate(size?)` / `select({ rotated: ['390x844'] })` | turn one frame between upright and landscape in place (default: the selected size) / set the whole list of turned frames; neither reloads |

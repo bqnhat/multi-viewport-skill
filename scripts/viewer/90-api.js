@@ -50,6 +50,7 @@
         paint();
         return Promise.resolve(state());
       }
+      if (keys.every((key) => key === 'page') && sel.page !== before.page && canNavigate()) return navigate();
       return render({ fresh: sel.page !== before.page || sel.view !== before.view });
     },
     rerun: async () => {

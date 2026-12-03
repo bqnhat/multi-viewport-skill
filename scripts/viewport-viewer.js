@@ -1338,10 +1338,43 @@
     while (queue.length && my === token && !first.docState && Date.now() < until) await sleep(10);
     await Promise.all([
       firstLoad,
-      ...Array.from({ length: Math.min(cfg.gridParallel ?? queue.length, queue.length) }, async () => {
+      ...Array.from({ length: Math.min(cfg.gridParallel ?? 4, queue.length) }, async () => {
         while (queue.length && my === token) await loadCell(my, queue.shift());
       }),
     ]);
+    if (my === token) busy = false;
+    paint();
+    return state();
+  };
+
+  const canNavigate = () =>
+    cells.length > 0 && cells.every((cell) => cell.loaded && hookOn(cell) && routerOf(cell.frame.contentWindow.document));
+
+  const navigate = async () => {
+    const my = ++token;
+    sync.gen++;
+    busy = true;
+    persist();
+    releaseAll();
+    if (share) Object.assign(share, { page: sel.page, store: new Map(), perKey: new Map(), passed: new Map(), sent: 0, served: 0 });
+    const path = pages[sel.page].path;
+    for (const cell of cells) {
+      cell.resumeAt = undefined;
+      cell.note = '';
+      cell.syncNote = '';
+      cell.syncUrl = path;
+    }
+    paint();
+    await Promise.all(
+      cells.map(async (cell) => {
+        try {
+          await routerOf(cell.frame.contentWindow.document).push(path);
+          await prepare(my, cell);
+        } catch (error) {
+          if (my === token) cell.note = `error: ${error?.message ?? error}`;
+        }
+      }),
+    );
     if (my === token) busy = false;
     paint();
     return state();
@@ -2262,6 +2295,7 @@
         paint();
         return Promise.resolve(state());
       }
+      if (keys.every((key) => key === 'page') && sel.page !== before.page && canNavigate()) return navigate();
       return render({ fresh: sel.page !== before.page || sel.view !== before.view });
     },
     rerun: async () => {

@@ -166,13 +166,26 @@ const selection = async ({ page, check, server, counts, all }) => {
   await page.evaluate(() => window.__vpViewer.reload());
   check('Reload fetches each call once more', all(counts(SHARED), 2), JSON.stringify(server().paths));
 
-  await page.evaluate(() => window.__vpViewer.select({ page: 'Other' }));
-  check('another page fetches each call once more', all(counts(SHARED), 3), JSON.stringify(server().paths));
+  const moved = await page.evaluate(async () => {
+    const docs = [...document.querySelectorAll('iframe')].map((f) => f.contentDocument);
+    const state = await window.__vpViewer.select({ page: 'Other' });
+    const frames = [...document.querySelectorAll('iframe')];
+    return {
+      kept: frames.every((f, i) => f.contentDocument === docs[i]),
+      paths: frames.map((f) => f.contentWindow.location.pathname),
+      notes: state.cells.map((c) => c.note),
+    };
+  });
+  check(
+    'another page moves every frame with its router, without reloading',
+    all(counts(SHARED), 2) && moved.kept && moved.paths.every((p) => p === '/other') && moved.notes.every((n) => n === 'open'),
+    JSON.stringify({ moved, paths: server().paths }),
+  );
 
   const single = await page.evaluate(() => window.__vpViewer.select({ view: 'single' }));
   check(
     'single view loads one frame without sharing',
-    all(counts(SHARED), 4) && single.view === 'single' && !('share' in single) && single.hook && single.note === 'open',
+    all(counts(SHARED), 3) && single.view === 'single' && !('share' in single) && single.hook && single.note === 'open',
     JSON.stringify({ view: single.view, note: single.note }),
   );
 };
