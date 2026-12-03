@@ -186,13 +186,19 @@ const selection = async ({ page, check, server, counts, all }) => {
     const first = document.querySelector('iframe').contentDocument;
     const v = window.__vpViewer;
     const started = v.select({ sizes: ['360x640', '390x844'] });
-    const state = await v.select({ sizes: ['360x640', '390x844', '820x1180'] });
+    await v.select({ sizes: ['360x640', '390x844', '820x1180'] });
     await started;
-    return { kept: document.querySelector('iframe').contentDocument === first, cells: v.state().cells.map((c) => [c.size, c.loaded, c.hook, c.note]) };
+    return {
+      kept: document.querySelector('iframe').contentDocument === first,
+      cells: v.state().cells.map((c) => [c.size, c.loaded, c.hook, c.note]),
+    };
   });
   check(
     'sizes switched on in quick succession all load, the first frame stays',
-    all(counts(SHARED), 1) && quick.kept && quick.cells.length === 3 && quick.cells.every(([, loaded, hook, note]) => loaded && hook && note === 'open'),
+    all(counts(SHARED), 1) &&
+      quick.kept &&
+      quick.cells.length === 3 &&
+      quick.cells.every(([, loaded, hook, note]) => loaded && hook && note === 'open'),
     JSON.stringify(quick),
   );
 
