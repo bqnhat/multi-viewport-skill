@@ -155,12 +155,45 @@ const selection = async ({ page, check, server, counts, all }) => {
     JSON.stringify(server().paths),
   );
 
-  await page.evaluate(() => window.__vpViewer.select({ sizes: ['360x640', '820x1180'] }));
-  const state3 = await page.evaluate(() => window.__vpViewer.state());
+  const resized = (sizes) =>
+    page.evaluate(async (list) => {
+      const frames = () => [...document.querySelectorAll('iframe')];
+      const before = new Map(frames().map((f) => [f.style.width + f.style.height, f.contentDocument]));
+      const state = await window.__vpViewer.select({ sizes: list });
+      return { state, kept: frames().filter((f) => before.get(f.style.width + f.style.height) === f.contentDocument).length };
+    }, sizes);
+  const fewer = await resized(['360x640', '820x1180']);
+  const state3 = fewer.state;
   check(
     'choosing fewer sizes shows 2 frames and sends no API call',
     all(counts(SHARED), 1) && state3.cells.length === 2 && state3.size === '360x640',
     JSON.stringify(state3.cells.map((c) => c.size)),
+  );
+  check('choosing fewer sizes keeps the other frames loaded', fewer.kept === 2, JSON.stringify(fewer.kept));
+
+  const more = await resized(['360x640', '390x844', '820x1180']);
+  check(
+    'adding a size loads only the new frame, in size order',
+    all(counts(SHARED), 1) &&
+      more.kept === 2 &&
+      more.state.cells.map((c) => c.size).join() === '360x640,390x844,820x1180' &&
+      more.state.cells.every((c) => c.loaded && c.hook && c.note === 'open'),
+    JSON.stringify({ kept: more.kept, cells: more.state.cells.map((c) => [c.size, c.loaded, c.hook, c.note]) }),
+  );
+
+  await resized(['360x640']);
+  const quick = await page.evaluate(async () => {
+    const first = document.querySelector('iframe').contentDocument;
+    const v = window.__vpViewer;
+    const started = v.select({ sizes: ['360x640', '390x844'] });
+    const state = await v.select({ sizes: ['360x640', '390x844', '820x1180'] });
+    await started;
+    return { kept: document.querySelector('iframe').contentDocument === first, cells: v.state().cells.map((c) => [c.size, c.loaded, c.hook, c.note]) };
+  });
+  check(
+    'sizes switched on in quick succession all load, the first frame stays',
+    all(counts(SHARED), 1) && quick.kept && quick.cells.length === 3 && quick.cells.every(([, loaded, hook, note]) => loaded && hook && note === 'open'),
+    JSON.stringify(quick),
   );
 
   await page.evaluate(() => window.__vpViewer.reload());

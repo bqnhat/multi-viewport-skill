@@ -1316,6 +1316,13 @@
     paint();
   };
 
+  const loadEach = (my, queue) =>
+    Promise.all(
+      Array.from({ length: Math.min(cfg.gridParallel ?? 4, queue.length) }, async () => {
+        while (queue.length && my === token) await loadCell(my, queue.shift());
+      }),
+    );
+
   const render = async ({ fresh = false, at = new Map() } = {}) => {
     const my = ++token;
     sync.gen++;
@@ -1336,12 +1343,7 @@
     const firstLoad = loadCell(my, first);
     const until = Date.now() + 30000;
     while (queue.length && my === token && !first.docState && Date.now() < until) await sleep(10);
-    await Promise.all([
-      firstLoad,
-      ...Array.from({ length: Math.min(cfg.gridParallel ?? 4, queue.length) }, async () => {
-        while (queue.length && my === token) await loadCell(my, queue.shift());
-      }),
-    ]);
+    await Promise.all([firstLoad, loadEach(my, queue)]);
     if (my === token) busy = false;
     paint();
     return state();
@@ -1349,6 +1351,40 @@
 
   const canNavigate = () =>
     cells.length > 0 && cells.every((cell) => cell.loaded && hookOn(cell) && routerOf(cell.frame.contentWindow.document));
+
+  const canReshape = () => cells.some((cell) => cell.loaded && sel.sizes.includes(cell.size)) && cells.every((cell) => !cell.loaded || hookOn(cell));
+
+  const reshape = async () => {
+    const my = ++token;
+    busy = true;
+    persist();
+    const kept = new Map(cells.filter((cell) => sel.sizes.includes(cell.size)).map((cell) => [cell.size, cell]));
+    const lead = [...kept.values()].find((cell) => cell.loaded);
+    const href = hrefOf(lead.frame.contentWindow);
+    const resumeAt = href !== pages[sel.page].path ? href : undefined;
+    for (const cell of cells) {
+      if (kept.has(cell.size)) continue;
+      release(cell);
+      cell.box.remove();
+    }
+    const added = [];
+    cells = sel.sizes.map((size) => {
+      const old = kept.get(size);
+      if (old?.loaded) return old;
+      const cell = old ?? makeCell(size);
+      cell.resumeAt = resumeAt;
+      added.push(cell);
+      return cell;
+    });
+    for (let i = cells.length - 1; i >= 0; i--) {
+      if (!cells[i].box.isConnected) board.insertBefore(cells[i].box, cells[i + 1]?.box ?? null);
+    }
+    paint();
+    await loadEach(my, added);
+    if (my === token) busy = false;
+    paint();
+    return state();
+  };
 
   const navigate = async () => {
     const my = ++token;
@@ -2296,6 +2332,7 @@
         return Promise.resolve(state());
       }
       if (keys.every((key) => key === 'page') && sel.page !== before.page && canNavigate()) return navigate();
+      if (keys.every((key) => key === 'sizes') && isGrid() && canReshape()) return reshape();
       return render({ fresh: sel.page !== before.page || sel.view !== before.view });
     },
     rerun: async () => {

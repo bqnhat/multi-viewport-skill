@@ -51,6 +51,7 @@
         return Promise.resolve(state());
       }
       if (keys.every((key) => key === 'page') && sel.page !== before.page && canNavigate()) return navigate();
+      if (keys.every((key) => key === 'sizes') && isGrid() && canReshape()) return reshape();
       return render({ fresh: sel.page !== before.page || sel.view !== before.view });
     },
     rerun: async () => {

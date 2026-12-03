@@ -130,7 +130,8 @@ matched against Vue component names, reported by `layout()`), `hideScrollbars`, 
 
 Press **▦ Grid** (or `select({ view: 'grid' })`, or `initial: { view: 'grid' }`) to show every
 selected size side by side, each a live iframe with its own write-block hook. In the grid the size
-buttons switch sizes on and off, **Zoom** cycles fit / 50 / 75 / 100 % for every frame, and each
+buttons switch sizes on and off (one switched on loads only its own frame, at the URL the others
+show; one switched off just closes), **Zoom** cycles fit / 50 / 75 / 100 % for every frame, and each
 frame's caption holds its Landscape button, its own zoom (**−**, the percentage, **+**), **⤢**, size,
 device and scenario note. **−** / **+** step that frame alone through 25–150 % (`zoomFrame`); its
 percentage turns blue, and clicking it hands the frame back to the grid zoom. **⤢** shows only that
@@ -169,8 +170,8 @@ The frames share their network traffic, so N frames do not load the server N tim
   frame that joins late is given `open` and the messages received so far (last 200). The real
   socket closes when its last frame closes it.
 - **Lifetime.** The answers live until **⟳ Reload page** (`reload()`), a change of page, or leaving
-  the grid. Changing sizes, frame mode, scenario or zoom rebuilds the frames from the stored
-  answers and sends no API call (the socket reconnects once). Data in the grid is therefore as old
+  the grid. Changing frame mode or scenario rebuilds the frames from the stored answers and sends
+  no API call (the socket reconnects once); a size switched on loads only its own frame from them. Data in the grid is therefore as old
   as the last reload: polling calls return their first answer.
 - **Images** are ordinary browser requests the layer cannot see. Frames after the first take them
   from the browser's HTTP cache when the server lets them be cached; this is not measured for
