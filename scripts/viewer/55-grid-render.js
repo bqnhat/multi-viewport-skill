@@ -12,13 +12,15 @@
   const prepare = async (my, cell) => {
     const c = ctx(cell);
     const page = pages[sel.page];
-    await c.waitFor(page.ready ?? cfg.ready ?? '#app > *, #root > *', { timeout: 30000, hidden: true });
+    const ready = cell.resumeAt ? cfg.ready : (page.ready ?? cfg.ready);
+    await c.waitFor(ready ?? '#app > *, #root > *', { timeout: 30000, hidden: true });
     await c.quiet();
     if (my !== token) return;
     if (cfg.loginPath && c.w.location.pathname === cfg.loginPath && page.path !== cfg.loginPath) {
       cell.note = 'not logged in — log in, then press Reload page';
       return;
     }
+    if (cell.resumeAt) return;
     if (page.tab && !(await c.tab(page.tab))) cell.note = `tab ${page.tab} not found`;
     if (my !== token) return;
     await runScenario(my, cell);
@@ -57,7 +59,7 @@
     if (my !== token) return;
     cell.started = true;
     paint();
-    cell.frame.src = pages[sel.page].path;
+    cell.frame.src = cell.resumeAt ?? pages[sel.page].path;
     const deadline = Date.now() + 30000;
     while (my === token && !cell.docState && Date.now() < deadline) {
       install(cell);
@@ -77,7 +79,7 @@
     paint();
   };
 
-  const render = async ({ fresh = false } = {}) => {
+  const render = async ({ fresh = false, at = new Map() } = {}) => {
     const my = ++token;
     sync.gen++;
     busy = true;
@@ -89,6 +91,7 @@
       share = newShare(sel.page);
     }
     cells = (isGrid() ? sel.sizes : [sel.size]).map(makeCell);
+    for (const cell of cells) cell.resumeAt = at.get(cell.size);
     board.replaceChildren(...cells.map((cell) => cell.box));
     paint();
     const first = primary();

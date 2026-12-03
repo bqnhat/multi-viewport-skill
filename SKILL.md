@@ -123,7 +123,7 @@ Config keys: `label`, `sizes`, `initial` (`size`, `frame`, `page`, `scenario`, a
 `[role="tab"]` to click, `ready` = selector to wait for), `scenarios[]` (`name`, `run(c)` returning
 the caption note; must be safe to run again on an open page), `hookConfig` (passed to
 the hook), `ready` (default `#app > *, #root > *`), `loginPath`, `layoutPattern` (regex source
-matched against Vue component names, reported by `layout()`), `hideScrollbars`, `blockHmr`,
+matched against Vue component names, reported by `layout()`), `hideScrollbars`, `dragScroll`, `blockHmr`,
 `syncOverlay` and `syncScrollAreas` (see Sync).
 
 ## Grid view (every size at once)
@@ -285,8 +285,12 @@ element the app replaces between mousedown and click; a click on empty space to 
 
 In the grid the badge shows the worst frame, and a frame without its hook gets its own shield.
 Green `WRITE-BLOCK ON`; amber `HOOK LATE` (installed after the app started: read `report()` and
-localStorage `__writeBlockLog`); red `HOOK LOST` with a shield over the iframe. HMR is off inside
-the iframe, so press **⟳ Reload page** (`__vpViewer.reload()`) after a code change.
+localStorage `__writeBlockLog`); red `HOOK LOST` with a shield over the iframe. Hot updates are off
+inside the iframe, so press **⟳ Reload page** (`__vpViewer.reload()`) after a code change. When
+Vite sends a full reload, or comes back after a restart, the viewer reloads every frame on the page
+it shows, without running the page's tab or scenario again. Style updates still reach every frame:
+UnoCSS / Tailwind add the classes of a route on its first visit through an update, and without it
+that page shows unstyled links and fallback fonts.
 
 ## API (`window.__vpViewer`)
 
@@ -565,6 +569,10 @@ the same way as in the viewer.
   transitions and animations to 0s in the iframe, finishes every `Element.animate()` at once
   (Vuetify's dialog transition uses it and keeps `pointer-events: none` until it ends) and backs
   `requestAnimationFrame` with a 32 ms timer (`freezeMotion`, on by default). Turn it off only to look at a transition itself.
+- Scrollbars are hidden in the iframe (`hideScrollbars`) so that widths match a phone, which leaves
+  a mouse nothing to grab in a sideways scroll area (a card row, a wide table). Drag inside it
+  sideways to scroll it, as a swipe does on the phone (`dragScroll`, on by default; a drag that
+  scrolled does not click). Shift + wheel also scrolls it.
 - Functions in `hookConfig` (`patch[].fn`, `onBlocked`) are created on the host page, so
   `window` / `location` inside them are the host's, not the iframe's. To vary a stub per case, read
   `window.__vpViewer.selection()` there.
@@ -573,5 +581,7 @@ the same way as in the viewer.
 - Pane localStorage can be empty on a new day (`__vpHookSrc` gone). The viewer then refuses to start
   until `hook` is passed again (step 3), and the user may have to log in again.
 - The first visit to a route whose imports are not pre-bundled makes Vite reload the page
-  (`optimized dependencies changed. reloading` in `preview_logs`). The viewer reinstalls the hook
-  in the new document; recheck plain tabs.
+  (`optimized dependencies changed. reloading` in `preview_logs`). Until the reload, that visit runs
+  two copies of Vue and fails (`Cannot read properties of undefined (reading 'path')`); the viewer
+  then reloads each frame on that page (a frame on the login page or without its hook goes back to
+  the start page). Recheck the page after the reload, and plain tabs.

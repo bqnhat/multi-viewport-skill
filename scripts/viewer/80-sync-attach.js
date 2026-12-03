@@ -18,6 +18,53 @@
         takeLead(cell, true);
     });
   };
+  const watchDrag = ({ cell, cw, d, on }) => {
+    if (cfg.dragScroll === false) return;
+    let drag = null;
+    let swallowClick = false;
+    const stop = () => {
+      if (drag?.area) d.documentElement.style.userSelect = '';
+      drag = null;
+    };
+    on('pointerdown', (event) => {
+      swallowClick = false;
+      const plain = event.isTrusted && event.pointerType === 'mouse' && event.button === 0;
+      drag = plain && !event.target.closest?.('input, textarea, select, [contenteditable], [draggable="true"], [role="slider"]')
+        ? { x: event.clientX, y: event.clientY, target: event.target, area: null }
+        : null;
+    });
+    on('pointermove', (event) => {
+      if (!drag) return;
+      if (!(event.buttons & 1)) {
+        stop();
+        return;
+      }
+      const dx = event.clientX - drag.x;
+      if (!drag.area) {
+        if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
+        drag.area = scroller(cw, drag.target, axes[0]);
+        if (!drag.area) {
+          drag = null;
+          return;
+        }
+        d.documentElement.style.userSelect = 'none';
+        cw.getSelection()?.removeAllRanges();
+      }
+      drag.area.scrollLeft -= dx;
+      drag.x = event.clientX;
+      takeLead(cell, false);
+    });
+    on('pointerup', () => {
+      swallowClick = !!drag?.area;
+      stop();
+    });
+    on('click', (event) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    });
+  };
   const watchPress = ({ cell, cw, d, on, finishDown }) => {
     on('pointerdown', (event) => {
       if (!event.isTrusted) return;
@@ -217,6 +264,24 @@
     }
     on('popstate', moved);
   };
+  const watchNavigation = ({ cell, cw }) => {
+    cell.nextHref = null;
+    const arm = (tries) => {
+      const router = routerOf(cw.document);
+      if (!router) {
+        if (tries > 0) cw.setTimeout(() => arm(tries - 1), 100);
+        return;
+      }
+      router.beforeEach((to, from, next) => {
+        cell.nextHref = to.fullPath;
+        next?.();
+      });
+      router.afterEach(() => {
+        cell.nextHref = null;
+      });
+    };
+    arm(300);
+  };
   const attachSync = (cell, cw) => {
     const d = cw.document;
     cell.syncFocus = cell.syncHover = cell.syncActive = cell.syncDown = null;
@@ -238,6 +303,7 @@
     };
     const link = { cell, cw, d, on, mirror, finishDown };
     watchLead(link);
+    watchDrag(link);
     watchPress(link);
     watchHover(link);
     patchFocus(link);
@@ -248,5 +314,6 @@
     watchBlur(link);
     watchKeys(link);
     watchUrl(link);
+    watchNavigation(link);
   };
 

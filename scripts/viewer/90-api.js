@@ -113,6 +113,7 @@
     destroy: () => {
       clearInterval(guardTimer);
       clearInterval(paintTimer);
+      stopViteWatchers();
       window.removeEventListener('resize', paint);
       window.removeEventListener('keydown', onKey);
       token++;

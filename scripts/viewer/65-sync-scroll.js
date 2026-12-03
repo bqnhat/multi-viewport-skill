@@ -3,11 +3,16 @@
       if (/fixed|sticky/.test(w.getComputedStyle(node).position)) return true;
     return false;
   };
-  const boxed = (w, el) => {
-    for (let node = el; node && node !== w.document.body; node = node.parentElement)
-      if (node.scrollHeight > node.clientHeight && /(auto|scroll)/.test(w.getComputedStyle(node).overflowY)) return true;
-    return false;
+  const axes = [
+    { pos: 'scrollLeft', size: 'scrollWidth', view: 'clientWidth', edge: 'left', overflow: 'overflowX' },
+    { pos: 'scrollTop', size: 'scrollHeight', view: 'clientHeight', edge: 'top', overflow: 'overflowY' },
+  ];
+  const scrollsOn = (w, el, axis) => el[axis.size] > el[axis.view] && /(auto|scroll)/.test(w.getComputedStyle(el)[axis.overflow]);
+  const scroller = (w, el, axis) => {
+    for (let node = el; node && node !== w.document.body; node = node.parentElement) if (scrollsOn(w, node, axis)) return node;
+    return null;
   };
+  const boxed = (w, el) => !!scroller(w, el, axes[1]);
   const anchorOf = (w) => {
     const d = w.document;
     for (let y = 4; y < w.innerHeight * 0.6; y += 16) {
@@ -52,13 +57,7 @@
       '[data-sync-scroll]',
     ],
   );
-  const overflows = (w, el) => {
-    const style = w.getComputedStyle(el);
-    return (
-      (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) ||
-      (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth)
-    );
-  };
+  const overflows = (w, el) => axes.some((axis) => scrollsOn(w, el, axis));
   const areaSelector = (w, el) =>
     areaList.find((selector) => el.matches(selector)) ??
     el.tagName.toLowerCase() +
@@ -76,10 +75,6 @@
     key.nth = at >= 0 ? at : null;
     return key;
   };
-  const axes = [
-    { pos: 'scrollLeft', size: 'scrollWidth', view: 'clientWidth', edge: 'left' },
-    { pos: 'scrollTop', size: 'scrollHeight', view: 'clientHeight', edge: 'top' },
-  ];
   const innerPeers = (w, key, area) => peersOf(w, key).filter((el) => el !== area && area.contains(el));
   const innerAnchor = (w, area, axis) => {
     const box = area.getBoundingClientRect();

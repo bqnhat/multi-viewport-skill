@@ -517,12 +517,70 @@
     instantAnimate(cw);
     timedFrames(cw);
   };
+  let viteSocket = null;
+  let viteReloadTimer = null;
+  const openPages = () => {
+    const followed = isGrid() && sel.sync.url ? cells.find((cell) => cell.nextHref)?.nextHref : null;
+    return new Map(
+      cells
+        .filter((cell) => hookOn(cell) && cell.frame.contentWindow.location.pathname !== cfg.loginPath)
+        .map((cell) => [cell.size, cell.nextHref ?? followed ?? hrefOf(cell.frame.contentWindow)]),
+    );
+  };
+  const scheduleViteReload = () => {
+    clearTimeout(viteReloadTimer);
+    viteReloadTimer = setTimeout(() => render({ fresh: true, at: openPages() }), 100);
+  };
+  const reloadWhenViteIsBack = async (socket) => {
+    while (viteSocket === socket) {
+      await sleep(1000);
+      if (viteSocket !== socket) return;
+      try {
+        await fetch(location.origin, { cache: 'no-store' });
+      } catch {
+        continue;
+      }
+      viteSocket = null;
+      scheduleViteReload();
+      return;
+    }
+  };
+  const styleRequest = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/;
+  const forwardStyleUpdates = (updates) => {
+    const styles = updates.filter((update) => update.type === 'css-update' || styleRequest.test(update.path));
+    if (!styles.length) return;
+    const event = { data: JSON.stringify({ type: 'update', updates: styles }) };
+    for (const cell of cells) if (hookOn(cell)) cell.frame.contentWindow.__vpHmrListeners?.forEach((listener) => listener(event));
+  };
+  const watchViteReload = (href, protocols) => {
+    if (viteSocket && viteSocket.readyState <= WebSocket.OPEN) return;
+    const socket = new WebSocket(href, protocols);
+    let opened = false;
+    socket.addEventListener('open', () => (opened = true));
+    socket.addEventListener('message', (event) => {
+      try {
+        const payload = JSON.parse(event.data);
+        if (payload.type === 'full-reload') scheduleViteReload();
+        if (payload.type === 'update') forwardStyleUpdates(payload.updates);
+      } catch {}
+    });
+    socket.addEventListener('close', (event) => opened && !event.wasClean && reloadWhenViteIsBack(socket));
+    viteSocket = socket;
+  };
+  const stopViteWatchers = () => {
+    clearTimeout(viteReloadTimer);
+    const socket = viteSocket;
+    viteSocket = null;
+    socket?.close();
+  };
   const patchSocket = (cw, st, leaving) => {
     const NativeSocket = cw.WebSocket;
     cw.WebSocket = new Proxy(NativeSocket, {
       construct: (target, args) => {
         if (cfg.blockHmr !== false && /^vite-/.test(String(args[1] ?? ''))) {
           cw.__vpHmrStubbed = (cw.__vpHmrStubbed ?? 0) + 1;
+          watchViteReload(String(args[0]), args[1]);
+          const listeners = (cw.__vpHmrListeners = []);
           return {
             url: String(args[0]),
             readyState: 0,
@@ -530,7 +588,9 @@
             OPEN: 1,
             CLOSING: 2,
             CLOSED: 3,
-            addEventListener() {},
+            addEventListener(type, listener) {
+              if (type === 'message') listeners.push(listener);
+            },
             removeEventListener() {},
             send() {},
             close() {},
@@ -1189,13 +1249,15 @@
   const prepare = async (my, cell) => {
     const c = ctx(cell);
     const page = pages[sel.page];
-    await c.waitFor(page.ready ?? cfg.ready ?? '#app > *, #root > *', { timeout: 30000, hidden: true });
+    const ready = cell.resumeAt ? cfg.ready : (page.ready ?? cfg.ready);
+    await c.waitFor(ready ?? '#app > *, #root > *', { timeout: 30000, hidden: true });
     await c.quiet();
     if (my !== token) return;
     if (cfg.loginPath && c.w.location.pathname === cfg.loginPath && page.path !== cfg.loginPath) {
       cell.note = 'not logged in — log in, then press Reload page';
       return;
     }
+    if (cell.resumeAt) return;
     if (page.tab && !(await c.tab(page.tab))) cell.note = `tab ${page.tab} not found`;
     if (my !== token) return;
     await runScenario(my, cell);
@@ -1234,7 +1296,7 @@
     if (my !== token) return;
     cell.started = true;
     paint();
-    cell.frame.src = pages[sel.page].path;
+    cell.frame.src = cell.resumeAt ?? pages[sel.page].path;
     const deadline = Date.now() + 30000;
     while (my === token && !cell.docState && Date.now() < deadline) {
       install(cell);
@@ -1254,7 +1316,7 @@
     paint();
   };
 
-  const render = async ({ fresh = false } = {}) => {
+  const render = async ({ fresh = false, at = new Map() } = {}) => {
     const my = ++token;
     sync.gen++;
     busy = true;
@@ -1266,6 +1328,7 @@
       share = newShare(sel.page);
     }
     cells = (isGrid() ? sel.sizes : [sel.size]).map(makeCell);
+    for (const cell of cells) cell.resumeAt = at.get(cell.size);
     board.replaceChildren(...cells.map((cell) => cell.box));
     paint();
     const first = primary();
@@ -1369,11 +1432,16 @@
       if (/fixed|sticky/.test(w.getComputedStyle(node).position)) return true;
     return false;
   };
-  const boxed = (w, el) => {
-    for (let node = el; node && node !== w.document.body; node = node.parentElement)
-      if (node.scrollHeight > node.clientHeight && /(auto|scroll)/.test(w.getComputedStyle(node).overflowY)) return true;
-    return false;
+  const axes = [
+    { pos: 'scrollLeft', size: 'scrollWidth', view: 'clientWidth', edge: 'left', overflow: 'overflowX' },
+    { pos: 'scrollTop', size: 'scrollHeight', view: 'clientHeight', edge: 'top', overflow: 'overflowY' },
+  ];
+  const scrollsOn = (w, el, axis) => el[axis.size] > el[axis.view] && /(auto|scroll)/.test(w.getComputedStyle(el)[axis.overflow]);
+  const scroller = (w, el, axis) => {
+    for (let node = el; node && node !== w.document.body; node = node.parentElement) if (scrollsOn(w, node, axis)) return node;
+    return null;
   };
+  const boxed = (w, el) => !!scroller(w, el, axes[1]);
   const anchorOf = (w) => {
     const d = w.document;
     for (let y = 4; y < w.innerHeight * 0.6; y += 16) {
@@ -1418,13 +1486,7 @@
       '[data-sync-scroll]',
     ],
   );
-  const overflows = (w, el) => {
-    const style = w.getComputedStyle(el);
-    return (
-      (/(auto|scroll)/.test(style.overflowY) && el.scrollHeight > el.clientHeight) ||
-      (/(auto|scroll)/.test(style.overflowX) && el.scrollWidth > el.clientWidth)
-    );
-  };
+  const overflows = (w, el) => axes.some((axis) => scrollsOn(w, el, axis));
   const areaSelector = (w, el) =>
     areaList.find((selector) => el.matches(selector)) ??
     el.tagName.toLowerCase() +
@@ -1442,10 +1504,6 @@
     key.nth = at >= 0 ? at : null;
     return key;
   };
-  const axes = [
-    { pos: 'scrollLeft', size: 'scrollWidth', view: 'clientWidth', edge: 'left' },
-    { pos: 'scrollTop', size: 'scrollHeight', view: 'clientHeight', edge: 'top' },
-  ];
   const innerPeers = (w, key, area) => peersOf(w, key).filter((el) => el !== area && area.contains(el));
   const innerAnchor = (w, area, axis) => {
     const box = area.getBoundingClientRect();
@@ -1853,6 +1911,53 @@
         takeLead(cell, true);
     });
   };
+  const watchDrag = ({ cell, cw, d, on }) => {
+    if (cfg.dragScroll === false) return;
+    let drag = null;
+    let swallowClick = false;
+    const stop = () => {
+      if (drag?.area) d.documentElement.style.userSelect = '';
+      drag = null;
+    };
+    on('pointerdown', (event) => {
+      swallowClick = false;
+      const plain = event.isTrusted && event.pointerType === 'mouse' && event.button === 0;
+      drag = plain && !event.target.closest?.('input, textarea, select, [contenteditable], [draggable="true"], [role="slider"]')
+        ? { x: event.clientX, y: event.clientY, target: event.target, area: null }
+        : null;
+    });
+    on('pointermove', (event) => {
+      if (!drag) return;
+      if (!(event.buttons & 1)) {
+        stop();
+        return;
+      }
+      const dx = event.clientX - drag.x;
+      if (!drag.area) {
+        if (Math.abs(dx) < 6 || Math.abs(dx) < Math.abs(event.clientY - drag.y)) return;
+        drag.area = scroller(cw, drag.target, axes[0]);
+        if (!drag.area) {
+          drag = null;
+          return;
+        }
+        d.documentElement.style.userSelect = 'none';
+        cw.getSelection()?.removeAllRanges();
+      }
+      drag.area.scrollLeft -= dx;
+      drag.x = event.clientX;
+      takeLead(cell, false);
+    });
+    on('pointerup', () => {
+      swallowClick = !!drag?.area;
+      stop();
+    });
+    on('click', (event) => {
+      if (!swallowClick) return;
+      swallowClick = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    });
+  };
   const watchPress = ({ cell, cw, d, on, finishDown }) => {
     on('pointerdown', (event) => {
       if (!event.isTrusted) return;
@@ -2052,6 +2157,24 @@
     }
     on('popstate', moved);
   };
+  const watchNavigation = ({ cell, cw }) => {
+    cell.nextHref = null;
+    const arm = (tries) => {
+      const router = routerOf(cw.document);
+      if (!router) {
+        if (tries > 0) cw.setTimeout(() => arm(tries - 1), 100);
+        return;
+      }
+      router.beforeEach((to, from, next) => {
+        cell.nextHref = to.fullPath;
+        next?.();
+      });
+      router.afterEach(() => {
+        cell.nextHref = null;
+      });
+    };
+    arm(300);
+  };
   const attachSync = (cell, cw) => {
     const d = cw.document;
     cell.syncFocus = cell.syncHover = cell.syncActive = cell.syncDown = null;
@@ -2073,6 +2196,7 @@
     };
     const link = { cell, cw, d, on, mirror, finishDown };
     watchLead(link);
+    watchDrag(link);
     watchPress(link);
     watchHover(link);
     patchFocus(link);
@@ -2083,6 +2207,7 @@
     watchBlur(link);
     watchKeys(link);
     watchUrl(link);
+    watchNavigation(link);
   };
 
   const guardTimer = setInterval(() => cells.forEach(install), 4);
@@ -2200,6 +2325,7 @@
     destroy: () => {
       clearInterval(guardTimer);
       clearInterval(paintTimer);
+      stopViteWatchers();
       window.removeEventListener('resize', paint);
       window.removeEventListener('keydown', onKey);
       token++;
