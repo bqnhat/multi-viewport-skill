@@ -147,7 +147,8 @@ first; as soon as its hook is in, all the others load at the same time (`gridPar
 many at once; default 4, since 12 Vite dev frames at once ran out of browser resources and left
 frames blank). A page button alone moves every loaded frame to that page with the app's Vue
 router, without reloading (about 1–2 s for 12 frames), and runs the page's tab and scenario; when a
-frame has no router or hook, the grid reloads every frame instead.
+frame has no router or hook, the grid reloads every frame instead. What the app keeps across
+routes (an open dialog, typed text) stays; **⟳ Reload page** gives clean frames.
 
 The frames share their network traffic, so N frames do not load the server N times:
 

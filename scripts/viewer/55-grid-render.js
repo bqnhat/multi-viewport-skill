@@ -125,7 +125,7 @@
       cell.resumeAt = undefined;
       cell.note = '';
       cell.syncNote = '';
-      cell.syncUrl = path;
+      if (hrefOf(cell.frame.contentWindow) !== path) cell.syncUrl = path;
     }
     paint();
     await Promise.all(

@@ -174,6 +174,7 @@ const selection = async ({ page, check, server, counts, all }) => {
       kept: frames.every((f, i) => f.contentDocument === docs[i]),
       paths: frames.map((f) => f.contentWindow.location.pathname),
       notes: state.cells.map((c) => c.note),
+      share: state.share,
     };
   });
   check(
@@ -181,11 +182,21 @@ const selection = async ({ page, check, server, counts, all }) => {
     all(counts(SHARED), 2) && moved.kept && moved.paths.every((p) => p === '/other') && moved.notes.every((n) => n === 'open'),
     JSON.stringify({ moved, paths: server().paths }),
   );
+  check('another page starts with no stored answers', moved.share.calls === 0 && moved.share.sent === 0, JSON.stringify(moved.share));
+
+  const reloaded = await page.evaluate(async () => {
+    const frames = () => [...document.querySelectorAll('iframe')];
+    const docs = frames().map((f) => f.contentDocument);
+    for (const f of frames()) delete f.contentDocument.querySelector('#app').__vue_app__;
+    await window.__vpViewer.select({ page: 'Home' });
+    return frames().every((f, i) => f.contentDocument !== docs[i]);
+  });
+  check('another page reloads every frame when a frame has no router', reloaded && all(counts(SHARED), 3), JSON.stringify(server().paths));
 
   const single = await page.evaluate(() => window.__vpViewer.select({ view: 'single' }));
   check(
     'single view loads one frame without sharing',
-    all(counts(SHARED), 3) && single.view === 'single' && !('share' in single) && single.hook && single.note === 'open',
+    all(counts(SHARED), 4) && single.view === 'single' && !('share' in single) && single.hook && single.note === 'open',
     JSON.stringify({ view: single.view, note: single.note }),
   );
 };
